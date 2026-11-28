@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fix: a text editor gives back each part that the protect setting keeps
+
+A part in raw text or in an attribute value no longer comes back as an escaped `<!--mce:protected` comment. Raw text is the text of a script, a text area or a similar element. There the part comes back as it was written. An attribute value gets the part with the encoding of an attribute value. [#30](https://github.com/owen2345/camaleon_editor/pull/30).
+
 ### Fix: the page break separator stays text outside a page break
 
 Where the text `<!-- pagebreak -->` is not a page break, a text editor keeps it as text. This applies to a comment, an attribute value and the text of a script, a text area or a similar element. A page break still works as before. [#29](https://github.com/owen2345/camaleon_editor/pull/29).
