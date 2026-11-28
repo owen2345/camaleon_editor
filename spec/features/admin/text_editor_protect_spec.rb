@@ -124,6 +124,19 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     expect(answer).to eq('<p><svg viewbox="&lt;% box %&gt;">a</svg></p>')
   end
 
+  # The parser of TinyMCE writes each style attribute again. It splits each declaration at its first
+  # colon and lowercases a color value. A style attribute without a part is still written again.
+  it 'gives back a style attribute with a part as it was written' do
+    answer = through_the_text_editor(
+      '<p style="<% css %>">a</p><p style="color: <% C %>; text-align: center">b</p><p style="COLOR:RED">c</p>'
+    )
+
+    expect(answer.delete("\n")).to eq(
+      '<p style="&lt;% css %&gt;">a</p><p style="color: &lt;% C %&gt;; text-align: center">b</p>' \
+      '<p style="color: red;">c</p>'
+    )
+  end
+
   # A read with no_events gives no PreProcess event.
   it 'gives back a part in an attribute value at a read with no_events' do
     answer = page.evaluate_script(<<~JS)

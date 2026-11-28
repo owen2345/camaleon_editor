@@ -1473,6 +1473,27 @@ jQuery(function(){
             // The editor gets this listener before it loads its plugins. Thus the listener runs before
             // the PreInit listeners of the plugins.
             editor.on("PreInit", function(){
+                // When the editor gets content, a filter of its parser writes each style attribute
+                // again. It splits each declaration at its first colon and lowercases a color value,
+                // and thus breaks a match. The filter does not change a value that has a copy in
+                // data-mce-style, and the serializer gives back that copy as it is. For this reason,
+                // this callback goes first in the list of the style filter. It copies a value with a
+                // match into data-mce-style as it was written. The list is internal to TinyMCE: in a
+                // version without getAttributeFilters, the parser still writes the value again.
+                // Limit: a change of the style in the editor, for example an alignment, writes the
+                // value again from the reading of the browser. The browser ignores a declaration with
+                // a match, so the match is lost.
+                var parser_filters = editor.parser.getAttributeFilters ? editor.parser.getAttributeFilters() : [];
+                for(var f = 0; f < parser_filters.length; f++){
+                    if(parser_filters[f].name !== "style") continue;
+                    parser_filters[f].callbacks.unshift(function(nodes){
+                        for(var i = 0; i < nodes.length; i++){
+                            var style = nodes[i].attr("style");
+                            if(style && style.indexOf("<!--mce:protected ") !== -1 && !("data-mce-style" in nodes[i].attributes.map))
+                                nodes[i].attr("data-mce-style", style);
+                        }
+                    });
+                }
                 var names = Object.keys(editor.schema.getSpecialElements()).join(",");
                 editor.serializer.addNodeFilter(names, function(nodes){
                     for(var i = 0; i < nodes.length; i++){
