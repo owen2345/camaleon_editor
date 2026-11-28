@@ -1409,34 +1409,21 @@ jQuery(function(){
         // The page break separator is the pagebreak_separator setting ("<!-- pagebreak -->" by
         // default), in each letter case. Before the editor reads content, its page break plugin
         // replaces each separator with the markup of a placeholder image. The plugin works on the
-        // content as a string. It also replaces a separator in the text of a script or a text area,
-        // and in an attribute value. There, the markup does not become an image: it stays text, and
-        // the editor gives it back. In an attribute value, the quotes of the markup also end the
-        // value too early.
-        // For this reason, the listener replaces each separator before the plugin does, with a token
-        // that holds no markup characters. It keeps each separator as it was written. The plugin then
-        // finds no separator, and each parse keeps the token where it is. After the write, each token
-        // goes back into the document:
-        // - In the text of an element that holds raw text (for example, a script), in a comment and
-        //   in an attribute value, the token becomes the separator as it was written.
-        // - In a comment that the protect setting makes, the token becomes the escaped separator.
-        // - In other text, the token becomes the placeholder image, as the plugin makes it. The
-        //   markup is the markup that the plugin writes (TinyMCE 4.7.4 to 4.9).
-        // The listener of the plugin runs after this one, because the editor gets the hooks before it
-        // loads its plugins. Each write with events gets the tokens, also the write of an undo level.
-        // A write without events changes nothing, and the plugin does nothing then too.
+        // content as a string. Thus it also replaces a separator in the text of a script, in a
+        // comment and in an attribute value, where the markup stays text.
+        // For this reason, the listener replaces each separator with a token before the plugin runs:
+        // the editor gets the hooks before it loads its plugins. After the write, a token in text
+        // becomes the placeholder image. Each other token becomes the separator as it was written.
+        // PAGE_BREAK is the markup that the plugin writes (TinyMCE 4.7.4 to 4.9).
         // Limit: the token hides the "<!--" and "-->" of a separator from script_end. Thus a
         // separator in a comment in the text of a script does not end that comment for the editor.
         // When a script tag follows it, the editor ends the script at a later closing tag than a
         // browser does. The read gives back the reading of a browser, and the next load shows it.
         var PAGE_BREAK = '<img src="' + tinymce.Env.transparentSrc + '" class="mce-pagebreak" data-mce-resize="false" data-mce-placeholder />';
         var page_break_separators_kept = function(editor){
-            // A token is the prefix of the editor and the number of its spelling in the list. Each
-            // spelling gets one number, which it keeps while the editor exists. Thus each token has
-            // its spelling, and each SetContent puts back the tokens that it finds. The SetContent of
-            // a write can come before the content of an earlier write is in the document: an insert
-            // writes a caret marker first. Also, a write can get only one of the two events. For
-            // example, a write of a tree of nodes gets no BeforeSetContent.
+            // A token is the prefix of the editor and the number of its spelling. Each spelling keeps
+            // its number while the editor exists, because a SetContent can find the tokens of an
+            // earlier write.
             var prefix = "mcepagebreak" + Math.random().toString(36).slice(2) + "n", spellings = [], numbers = Object.create(null);
             var tokens = new RegExp(prefix + "(\\d+)x", "g");
             var as_written = function(text, encode){
@@ -1451,14 +1438,11 @@ jQuery(function(){
                     return prefix + numbers[spelling] + "x";
                 });
             });
-            // A plugin can keep a part of the content out of the document. For example, the
-            // fullpage plugin keeps the head of the page as markup, and adds it to each read. Each
-            // token in that part becomes the separator as it was written. The listener is added at
-            // PreInit, so that it gets the read after the listeners of the plugins.
-            // Limit: the Document properties dialog of the fullpage plugin shows the head that the
-            // plugin keeps. A separator in the title or in a meta value shows as a token there. The
-            // read still gives back the separator as it was written. The text editors of Camaleon
-            // do not load the fullpage plugin.
+            // A plugin can keep a part of the content out of the document, for example the head that
+            // the fullpage plugin adds to each read. This listener puts back the tokens of each read.
+            // It is added at PreInit, so that it runs after the listeners of the plugins.
+            // Limit: the Document properties dialog of the fullpage plugin shows the tokens of that
+            // head. The text editors of Camaleon do not load the fullpage plugin.
             editor.on("PreInit", function(){
                 editor.on("GetContent", function(e){
                     if(spellings.length && typeof e.content === "string") e.content = as_written(e.content);
@@ -1498,10 +1482,7 @@ jQuery(function(){
                     .serialize(editor.parser.parse(PAGE_BREAK, {forced_root_block: false, isRootContent: true}));
                 for(i = 0; i < images.length; i++){
                     // Each token is split off from its text, and an image takes its place. The split
-                    // keeps a caret in the text where it was. Thus a caret at the start of the text
-                    // stays there, where a write puts it while the editor has the focus. A caret
-                    // after the text stays after the image, where a write through the selection
-                    // puts it before its SetContent. An empty text goes out.
+                    // keeps a caret in the text where it was. An empty text goes out.
                     var text = images[i], at, token;
                     while((at = text.data.search(tokens)) !== -1){
                         token = text.splitText(at);
