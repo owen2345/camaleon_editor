@@ -57,6 +57,17 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     expect(as_a_browser_reads(answer, 'a', 'title')).to eq([part, 2])
   end
 
+  # A page can let a text editor keep template elements. The content of a template is not in the
+  # tree of the document.
+  it 'gives back a part in an attribute value in the content of a template' do
+    set_up_text_editors(%w[templates], <<~JS)
+      cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], extended_valid_elements: 'template[*]'})
+    JS
+    answer = through_the_text_editor(%(<template><span title="<% x %>">a</span></template>), id: 'templates')
+
+    expect(answer.delete("\n")).to eq('<p><template><span title="&lt;% x %&gt;">a</span></template></p>')
+  end
+
   # The media plugin shows an iframe as a preview element, and makes the iframe again at a read.
   it 'gives back a part in an attribute value of an iframe that the media plugin shows' do
     answer = through_the_text_editor(%(<p><iframe src="<% url %>"></iframe></p>))
