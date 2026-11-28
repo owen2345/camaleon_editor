@@ -1,0 +1,97 @@
+# frozen_string_literal: true
+
+# The protect setting of a text editor keeps each match of its patterns out of the editor, as a
+# comment. TinyMCE puts back a match only where its parser finds a comment. The plugin puts back
+# a match in raw text (the text of a script, a text area or a similar element) as it was written.
+# It puts back a match in an attribute value with the encoding of an attribute value.
+RSpec.describe 'parts that the protect setting keeps', :js do
+  init_site
+
+  before do
+    open_post_in_editor(@post)
+    set_up_text_editors(%w[protected], <<~JS)
+      cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], extended_valid_elements: 'textarea[*]'})
+    JS
+  end
+
+  # The content that the text editor with the field id `id` returns after it gets the markup.
+  def through_the_text_editor(markup, id: 'protected')
+    page.evaluate_script(<<~JS, markup, id)
+      (function(markup, id){
+        var editor = tinymce.get(id);
+        editor.setContent(markup);
+        return editor.getContent();
+      })(arguments[0], arguments[1])
+    JS
+  end
+
+  # The value of the attribute `name` of the first element that `selector` finds when a browser
+  # reads `markup`, and the number of elements that the browser finds in it.
+  def as_a_browser_reads(markup, selector, name)
+    page.evaluate_script(<<~JS, markup, selector, name)
+      (function(markup, selector, name){
+        var body = new DOMParser().parseFromString(markup, 'text/html').body;
+        return [body.querySelector(selector).getAttribute(name), body.querySelectorAll('*').length];
+      })(arguments[0], arguments[1], arguments[2])
+    JS
+  end
+
+  it 'gives back a part in the text of a script as it was written' do
+    content = %(<script>var a = '<% x %>';</script>)
+
+    expect(through_the_text_editor(content)).to eq(content)
+  end
+
+  it 'gives back a part in the text of a text area as it was written' do
+    content = '<p>a <textarea>&lt;b&gt; <% x %></textarea></p>'
+
+    expect(through_the_text_editor(content)).to eq(content)
+  end
+
+  it 'gives back a part in an attribute value with the encoding of an attribute value' do
+    part = %(<% x "y" <b> %>)
+    answer = through_the_text_editor(%(<p><a title='#{part}' href="/x">a</a></p>))
+
+    expect(answer).to eq('<p><a title="&lt;% x &quot;y&quot; &lt;b&gt; %&gt;" href="/x">a</a></p>')
+    # the part does not end the value, and adds no element
+    expect(as_a_browser_reads(answer, 'a', 'title')).to eq([part, 2])
+  end
+
+  # The media plugin shows an iframe as a preview element, and makes the iframe again at a read.
+  it 'gives back a part in an attribute value of an iframe that the media plugin shows' do
+    answer = through_the_text_editor(%(<p><iframe src="<% url %>"></iframe></p>))
+
+    expect(answer).to eq('<p><iframe src="&lt;% url %&gt;"></iframe></p>')
+  end
+
+  # The media plugin keeps the content of a video as markup in an attribute of the preview element.
+  it 'gives back a part in the content of a video that the media plugin shows, encoded' do
+    answer = through_the_text_editor(%(<p><video><source src="<% url %>"></video></p>))
+
+    expect(answer).to eq('<p><video width="300" height="150"><source src="&lt;% url %&gt;" /></video></p>')
+  end
+
+  # The page break plugin replaces each separator before the editor reads content. The plugin keeps
+  # the separator where no page break can be, also in a part.
+  context 'with a page break separator in a part' do
+    it 'gives back the part in the text of a script and of a text area as it was written' do
+      part = '<% <!-- pagebreak --> %>'
+      content = %(<script>var a = '#{part}';</script><p>a <textarea>#{part}</textarea></p>)
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    it 'gives back the part in an attribute value with the encoding of an attribute value' do
+      answer = through_the_text_editor(%(<p title="<% <!-- pagebreak --> %>">a</p>))
+
+      expect(answer).to eq('<p title="&lt;% &lt;!-- pagebreak --&gt; %&gt;">a</p>')
+    end
+  end
+
+  it 'leaves the content of a text editor without the protect setting as the editor gives it' do
+    set_up_text_editors(%w[unprotected], 'cama_get_tinymce_settings({selector: selector})')
+    content = "<script>var a = '<!--mce:protected %3C-->';</script><p title=\"&lt;!--mce:protected %3C--&gt;\">a</p>"
+
+    expect(through_the_text_editor(content, id: 'unprotected').delete("\n")).to eq(content)
+  end
+end

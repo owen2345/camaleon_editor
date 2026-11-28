@@ -1406,6 +1406,83 @@ jQuery(function(){
             });
         }
 
+        // The protect setting of an editor is a list of patterns, for example [/<%[\s\S]*?%>/g].
+        // Before the editor reads content, it writes each match as a comment: "<!--mce:protected "
+        // and the match in the form that escape() gives. A read puts back a match only where the
+        // parser of the editor finds a comment. In raw text and in an attribute value, the parser
+        // finds no comment, and the match stays escaped. Raw text is the text of a script, a text
+        // area or a similar element.
+        // For this reason, filters of the serializer put back each match there. In raw text, the
+        // match goes back as it was written. In an attribute value, the serializer encodes the match
+        // as it encodes all attribute values. Thus a quote or a "<" in the match cannot end the value
+        // or add markup.
+        var PROTECTED = /<!--mce:protected ([\w@*+\-.\/%]*)-->/g;
+        // A browser writes the text of a text area or a title with "&lt;" and "&gt;", also the start
+        // and the end of the comment.
+        var PROTECTED_ENCODED = /&lt;!--mce:protected ([\w@*+\-.\/%]*)--&gt;/g;
+        var protected_parts_kept = function(editor){
+            if(!editor.settings.protect) return;
+            var put_back = function(text, form, encode){
+                return text.replace(form, function(comment, part){ return encode ? encode(unescape(part)) : unescape(part); });
+            };
+            var attributes_put_back = function(node){
+                for(var i = 0; i < node.attributes.length; i++){
+                    var attribute = node.attributes[i];
+                    if(attribute.value.indexOf("<!--mce:protected ") !== -1) node.attr(attribute.name, put_back(attribute.value, PROTECTED));
+                }
+            };
+            var encoded = function(text){ return tinymce.html.Entities.encodeRaw(text, true); };
+            // The editor gets this listener before it loads its plugins. Thus the listener runs before
+            // the PreInit listeners of the plugins.
+            editor.on("PreInit", function(){
+                var names = Object.keys(editor.schema.getSpecialElements()).join(",");
+                editor.serializer.addNodeFilter(names, function(nodes){
+                    for(var i = 0; i < nodes.length; i++){
+                        var form = nodes[i].name === "textarea" || nodes[i].name === "title" ? PROTECTED_ENCODED : PROTECTED;
+                        for(var child = nodes[i].firstChild; child; child = child.next){
+                            if(child.type === 3) child.value = put_back(child.value, form);
+                        }
+                    }
+                });
+                // The media plugin shows an iframe, a video, an audio or an object as a preview
+                // element. Its filter for the data-mce-object attribute makes the element again from
+                // the attributes of the preview and from its data-mce-html attribute: the escaped
+                // markup of the content. This filter runs first, because it is added first. The media
+                // plugin parses that markup again. Thus each match goes into it encoded, so that the
+                // match cannot add markup.
+                editor.serializer.addAttributeFilter("data-mce-object", function(nodes){
+                    for(var i = 0; i < nodes.length; i++){
+                        attributes_put_back(nodes[i]);
+                        var html = nodes[i].attr("data-mce-html");
+                        if(!html || html.indexOf("mce%3Aprotected") === -1) continue;
+                        html = put_back(put_back(unescape(html), PROTECTED, encoded), PROTECTED_ENCODED, encoded);
+                        nodes[i].attr("data-mce-html", escape(html));
+                    }
+                });
+            });
+            // The serializer filters an attribute only by its name. Before each read, the listener
+            // finds the names of the attributes that hold a match, in the copy of the document for
+            // the read. It adds a filter for each name that it did not find before.
+            var filtered = Object.create(null);
+            var attribute_filter = function(nodes){
+                for(var i = 0; i < nodes.length; i++) attributes_put_back(nodes[i]);
+            };
+            editor.on("PreProcess", function(e){
+                if(!e.node.querySelectorAll) return;
+                var elements = e.node.querySelectorAll("*");
+                for(var i = -1; i < elements.length; i++){
+                    var element = i < 0 ? e.node : elements[i];
+                    if(!element.attributes) continue;
+                    for(var a = 0; a < element.attributes.length; a++){
+                        var attribute = element.attributes[a];
+                        if(filtered[attribute.name] || attribute.value.indexOf("<!--mce:protected ") === -1) continue;
+                        filtered[attribute.name] = true;
+                        editor.serializer.addAttributeFilter(attribute.name, attribute_filter);
+                    }
+                }
+            });
+        }
+
         // The page break separator is the pagebreak_separator setting ("<!-- pagebreak -->" by
         // default), in each letter case. Before the editor reads content, its page break plugin
         // replaces each separator with the markup of a placeholder image. The plugin works on the
@@ -1432,6 +1509,11 @@ jQuery(function(){
             var tokens = new RegExp(prefix + "(\\d+)x", "g");
             var as_written = function(text, encode){
                 return text.replace(tokens, function(token, n){ return encode ? encode(spellings[n]) : spellings[n]; });
+            };
+            // In raw text and in an attribute value, the comment of the protect setting is text. The
+            // separator is escaped in that comment too, so that protected_parts_kept finds its end.
+            var as_written_in_text = function(text){
+                return as_written(text.replace(PROTECTED, function(comment){ return as_written(comment, escape); }));
             };
             editor.on("BeforeSetContent", function(e){
                 if(!editor.plugins.pagebreak || typeof e.content !== "string") return;
@@ -1468,7 +1550,7 @@ jQuery(function(){
                             // browser refuses some names that the parser keeps (for example "1x").
                             for(i = 0; i < node.attributes.length; i++){
                                 if(node.attributes[i].value.indexOf(prefix) !== -1)
-                                    node.attributes[i].value = as_written(node.attributes[i].value);
+                                    node.attributes[i].value = as_written_in_text(node.attributes[i].value);
                             }
                         }
                         else if(node.data.indexOf(prefix) === -1) continue;
@@ -1477,7 +1559,7 @@ jQuery(function(){
                         else if(node.nodeType === 8 && node.data.indexOf("mce:protected ") === 0)
                             node.data = as_written(node.data, escape);
                         else if(node.nodeType === 8 || raw_text.hasOwnProperty(node.parentNode.nodeName.toLowerCase()))
-                            node.data = as_written(node.data);
+                            node.data = as_written_in_text(node.data);
                         else images.push(node);
                     }
                 }
@@ -1561,7 +1643,7 @@ jQuery(function(){
             });
         }
 
-        // Each text editor of the page gets the nine hooks when TinyMCE adds it, before it reads its
+        // Each text editor of the page gets the ten hooks when TinyMCE adds it, before it reads its
         // settings. The hooks of core do not reach each editor. The settings hook runs when core
         // makes its settings, and the editor hooks run from the setup of those settings. A page can
         // add its own lists to the settings of core, pass its own setup, or set up an editor
@@ -1572,6 +1654,7 @@ jQuery(function(){
             script_takes_no_paragraph(added.editor);
             script_ends_as_in_a_browser(added.editor);
             script_text_alone(added.editor);
+            protected_parts_kept(added.editor);
             page_break_separators_kept(added.editor);
             undo_levels_without_marks(added.editor);
             content_at_unload(added.editor);
