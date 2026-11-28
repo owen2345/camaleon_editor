@@ -352,6 +352,22 @@ RSpec.describe 'scripts in the text editor', :js do
       expect(answer.delete("\n")).to eq("<p>a1#{separator}2Zb</p>")
     end
 
+    # A write while the editor has the focus puts the caret at the start of the content. The listener
+    # makes the page break after that write, and the caret stays at the start.
+    it 'keeps the caret at the start after a write that makes a page break' do
+      answer = page.evaluate_script(<<~JS)
+        (function(){
+          var editor = #{POST_TEXT_EDITOR};
+          editor.focus();
+          editor.setContent('<p>ab#{separator}cd</p>');
+          editor.insertContent('Z');
+          return editor.getContent();
+        })()
+      JS
+
+      expect(answer.delete("\n")).to eq("<p>Zab#{separator}cd</p>")
+    end
+
     # The plugin finds the separator in each letter case. A script keeps the separator as it was
     # written. A page break comes back as the settings spell the separator.
     it "keeps the letter case of the separator in a script's text" do

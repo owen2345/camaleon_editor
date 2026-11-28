@@ -1493,17 +1493,20 @@ jQuery(function(){
                 var image = new tinymce.html.Serializer({validate: editor.settings.validate}, editor.schema)
                     .serialize(editor.parser.parse(PAGE_BREAK, {forced_root_block: false, isRootContent: true}));
                 for(i = 0; i < images.length; i++){
-                    // The split gives the texts around each token, and the number of each token.
-                    var parts = images[i].data.split(tokens), pieces = editor.getDoc().createDocumentFragment();
-                    for(var p = 0; p < parts.length; p++){
-                        if(p % 2) pieces.appendChild(editor.dom.createFragment(image));
-                        else if(parts[p]) pieces.appendChild(editor.getDoc().createTextNode(parts[p]));
+                    // Each token is split off from its text, and an image takes its place. The split
+                    // keeps a caret in the text where it was. Thus a caret at the start of the text
+                    // stays there, where a write puts it while the editor has the focus. A caret
+                    // after the text stays after the image, where a write through the selection
+                    // puts it before its SetContent. An empty text goes out.
+                    var text = images[i], at, token;
+                    while((at = text.data.search(tokens)) !== -1){
+                        token = text.splitText(at);
+                        if(!text.data) text.parentNode.removeChild(text);
+                        text = token.splitText(token.data.match(tokens)[0].length);
+                        token.parentNode.insertBefore(editor.dom.createFragment(image), token);
+                        token.parentNode.removeChild(token);
                     }
-                    // The pieces go in before the text, and then the text goes out. A caret after
-                    // the text then stays after the pieces. A write through the selection puts the
-                    // caret there before its SetContent.
-                    images[i].parentNode.insertBefore(pieces, images[i]);
-                    images[i].parentNode.removeChild(images[i]);
+                    if(!text.data) text.parentNode.removeChild(text);
                 }
             });
         }
