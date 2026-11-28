@@ -1460,18 +1460,22 @@ jQuery(function(){
                     }
                 });
             });
-            // The serializer filters an attribute only by its name. Before each read, the listener
-            // finds the names of the attributes that hold a match, in the copy of the document for
-            // the read. It adds a filter for each name that it did not find before. The content of a
-            // template element is not in the tree of the document. For this reason, the search also
-            // goes through the content of each template that it finds.
+            // The serializer filters an attribute only by its name. After each write and before each
+            // read, the search finds the names of the attributes that hold a match. It adds a filter
+            // for each name that it did not find before. A read with no_events gives no PreProcess,
+            // and the search after the write finds the names for it. The content of a template
+            // element is not in the tree of the document. For this reason, the search also goes
+            // through the content of each template that it finds.
+            // The parser of the editor writes each attribute name in lowercase. A browser keeps the
+            // letter case of some names, for example viewBox of an svg element. Thus the search adds
+            // the filter for the name in lowercase.
             var filtered = Object.create(null);
             var attribute_filter = function(nodes){
                 for(var i = 0; i < nodes.length; i++) attributes_put_back(nodes[i]);
             };
-            editor.on("PreProcess", function(e){
-                if(!e.node.querySelectorAll) return;
-                var roots = [e.node];
+            var names_filtered = function(root){
+                if(!root || !root.querySelectorAll) return;
+                var roots = [root];
                 for(var r = 0; r < roots.length; r++){
                     var elements = roots[r].querySelectorAll("*");
                     for(var i = -1; i < elements.length; i++){
@@ -1479,14 +1483,16 @@ jQuery(function(){
                         if(!element.attributes) continue;
                         if(element.nodeName === "TEMPLATE" && element.content) roots.push(element.content);
                         for(var a = 0; a < element.attributes.length; a++){
-                            var attribute = element.attributes[a];
-                            if(filtered[attribute.name] || attribute.value.indexOf("<!--mce:protected ") === -1) continue;
-                            filtered[attribute.name] = true;
-                            editor.serializer.addAttributeFilter(attribute.name, attribute_filter);
+                            var attribute = element.attributes[a], name = attribute.name.toLowerCase();
+                            if(filtered[name] || attribute.value.indexOf("<!--mce:protected ") === -1) continue;
+                            filtered[name] = true;
+                            editor.serializer.addAttributeFilter(name, attribute_filter);
                         }
                     }
                 }
-            });
+            };
+            editor.on("SetContent", function(){ names_filtered(editor.getBody()); });
+            editor.on("PreProcess", function(e){ names_filtered(e.node); });
         }
 
         // The page break separator is the pagebreak_separator setting ("<!-- pagebreak -->" by

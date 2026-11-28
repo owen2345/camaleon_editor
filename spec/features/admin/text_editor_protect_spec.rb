@@ -68,6 +68,30 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     expect(answer.delete("\n")).to eq('<p><template><span title="&lt;% x %&gt;">a</span></template></p>')
   end
 
+  # A browser keeps the letter case of an attribute name of an svg element (viewBox). The parser of
+  # TinyMCE writes each attribute name in lowercase.
+  it 'gives back a part in an attribute value with uppercase letters in its name' do
+    set_up_text_editors(%w[drawings], <<~JS)
+      cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], extended_valid_elements: 'svg[*]'})
+    JS
+    answer = through_the_text_editor(%(<p><svg viewBox="<% box %>">a</svg></p>), id: 'drawings')
+
+    expect(answer).to eq('<p><svg viewbox="&lt;% box %&gt;">a</svg></p>')
+  end
+
+  # A read with no_events gives no PreProcess event.
+  it 'gives back a part in an attribute value at a read with no_events' do
+    answer = page.evaluate_script(<<~JS)
+      (function(){
+        var editor = tinymce.get('protected');
+        editor.setContent('<p data-x="<% x %>">a</p>');
+        return editor.getContent({no_events: true});
+      })()
+    JS
+
+    expect(answer).to eq('<p data-x="&lt;% x %&gt;">a</p>')
+  end
+
   # The media plugin shows an iframe as a preview element, and makes the iframe again at a read.
   it 'gives back a part in an attribute value of an iframe that the media plugin shows' do
     answer = through_the_text_editor(%(<p><iframe src="<% url %>"></iframe></p>))
