@@ -48,7 +48,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
   context 'with element_format xhtml' do
     before do
       set_up_text_editors(%w[xhtml], <<~JS)
-        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], element_format: 'xhtml', valid_children: '+body[style]'})
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], element_format: 'xhtml', valid_children: '+body[style]', extended_valid_elements: 'svg[*]'})
       JS
     end
 
@@ -64,6 +64,26 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
       expect(through_the_text_editor(content, id: 'xhtml').delete("\n"))
         .to eq('<style><!--p { color: red; } <% x %>--></style>')
+    end
+
+    # In an svg element, a browser reads the comment of the part in a style as a comment node.
+    it 'gives back a part at the start of the text of a style in an svg' do
+      content = '<p><svg><style><% x %></style></svg></p>'
+
+      expect(through_the_text_editor(content, id: 'xhtml').delete("\n"))
+        .to eq('<p><svg><style><!--<% x %>--></style></svg></p>')
+    end
+
+    it 'gives back a part at the start of the text of a script that the serializer gets alone' do
+      answer = page.evaluate_script(<<~JS)
+        (function(){
+          var editor = tinymce.get('xhtml');
+          editor.setContent('<script><% x %></script>');
+          return editor.serializer.serialize(editor.getBody().querySelector('script'));
+        })()
+      JS
+
+      expect(answer.delete("\n")).to eq('<script>// <![CDATA[<% x %>// ]]></script>')
     end
   end
 

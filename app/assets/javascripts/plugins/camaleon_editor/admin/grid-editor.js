@@ -1432,6 +1432,22 @@ jQuery(function(){
                 }
             };
             var encoded = function(text){ return tinymce.html.Entities.encodeRaw(text, true); };
+            // The walk gives to found the root, if it is an element, and each element in it that
+            // the selector finds. The content of a template element is not in the tree of the
+            // document. For this reason, the walk also goes through the content of each template
+            // that it finds.
+            var each_element = function(root, selector, found){
+                var roots = [root];
+                var visit = function(element){
+                    if(element.nodeName === "TEMPLATE" && element.content) roots.push(element.content);
+                    found(element);
+                };
+                if(root.nodeType === 1) visit(root);
+                for(var r = 0; r < roots.length; r++){
+                    var elements = roots[r].querySelectorAll(selector);
+                    for(var i = 0; i < elements.length; i++) visit(elements[i]);
+                }
+            };
             // With element_format xhtml, a filter of the serializer removes a "<!--" at the start
             // and a "-->" at the end of the text of a script or a style. Then it puts the text in a
             // CDATA section or in a comment. That filter runs before the filters of the plugin, and
@@ -1439,25 +1455,20 @@ jQuery(function(){
             // reason, before each read, a guard goes before a comment at the start of the text (and
             // before a "//" in front of it) and after a comment at the end, in the copy of the
             // document for the read. The filter for raw text then removes each guard.
+            // In an svg element, a browser reads the comment in a style or a script as a comment
+            // node, not as text. For this reason, the guards go into the markup of the element.
             // Limit: a read with no_events gives no PreProcess, and thus gets no guards.
             var guard = "mceprotected" + Math.random().toString(36).slice(2) + "x";
             var guarded_start = /^(\s*)(?=(?:\/\/)?\s*<!--mce:protected )/;
             var guarded_end = /(<!--mce:protected [\w@*+\-.\/%]*-->)(\s*)$/;
             var guards_added = function(root){
                 if(editor.settings.element_format !== "xhtml" || !root || !root.querySelectorAll) return;
-                var roots = [root];
-                for(var r = 0; r < roots.length; r++){
-                    var elements = roots[r].querySelectorAll("script, style, template");
-                    for(var i = 0; i < elements.length; i++){
-                        if(elements[i].nodeName === "TEMPLATE"){
-                            if(elements[i].content) roots.push(elements[i].content);
-                            continue;
-                        }
-                        var text = elements[i].textContent;
-                        var with_guards = text.replace(guarded_start, "$1" + guard).replace(guarded_end, "$1" + guard + "$2");
-                        if(with_guards !== text) elements[i].textContent = with_guards;
-                    }
-                }
+                each_element(root, "script, style, template", function(element){
+                    if(!/^(script|style)$/i.test(element.nodeName)) return;
+                    var markup = element.innerHTML;
+                    var with_guards = markup.replace(guarded_start, "$1" + guard).replace(guarded_end, "$1" + guard + "$2");
+                    if(with_guards !== markup) element.innerHTML = with_guards;
+                });
             };
             // The editor gets this listener before it loads its plugins. Thus the listener runs before
             // the PreInit listeners of the plugins.
@@ -1494,9 +1505,7 @@ jQuery(function(){
             // the names of the attributes that hold a match. It adds a filter for each name that it did
             // not find before. A match comes into the editor only through a write: the protect setting
             // makes its comment at BeforeSetContent, and each write then gives SetContent. Thus a read
-            // gets no search of its own, also a read with no_events. The content of a template element
-            // is not in the tree of the document. For this reason, the search also goes through the
-            // content of each template that it finds.
+            // gets no search of its own, also a read with no_events.
             // The parser of the editor writes each attribute name in lowercase. A browser keeps the
             // letter case of some names, for example viewBox of an svg element. Thus the search adds
             // the filter for the name in lowercase.
@@ -1505,21 +1514,14 @@ jQuery(function(){
                 for(var i = 0; i < nodes.length; i++) attributes_put_back(nodes[i]);
             };
             var names_filtered = function(root){
-                var roots = [root];
-                for(var r = 0; r < roots.length; r++){
-                    var elements = roots[r].querySelectorAll("*");
-                    for(var i = -1; i < elements.length; i++){
-                        var element = i < 0 ? roots[r] : elements[i];
-                        if(!element.attributes) continue;
-                        if(element.nodeName === "TEMPLATE" && element.content) roots.push(element.content);
-                        for(var a = 0; a < element.attributes.length; a++){
-                            var attribute = element.attributes[a], name = attribute.name.toLowerCase();
-                            if(filtered[name] || attribute.value.indexOf("<!--mce:protected ") === -1) continue;
-                            filtered[name] = true;
-                            editor.serializer.addAttributeFilter(name, attribute_filter);
-                        }
+                each_element(root, "*", function(element){
+                    for(var a = 0; a < element.attributes.length; a++){
+                        var attribute = element.attributes[a], name = attribute.name.toLowerCase();
+                        if(filtered[name] || attribute.value.indexOf("<!--mce:protected ") === -1) continue;
+                        filtered[name] = true;
+                        editor.serializer.addAttributeFilter(name, attribute_filter);
                     }
-                }
+                });
             };
             editor.on("SetContent", function(){ names_filtered(editor.getBody()); });
             editor.on("PreProcess", function(e){ guards_added(e.node); });
