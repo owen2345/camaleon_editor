@@ -1487,12 +1487,13 @@ jQuery(function(){
                     }
                 });
             });
-            // The serializer filters an attribute only by its name. After each write and before each
-            // read, the search finds the names of the attributes that hold a match. It adds a filter
-            // for each name that it did not find before. A read with no_events gives no PreProcess,
-            // and the search after the write finds the names for it. The content of a template
-            // element is not in the tree of the document. For this reason, the search also goes
-            // through the content of each template that it finds.
+            // The serializer filters an attribute only by its name. After each write, the search finds
+            // the names of the attributes that hold a match. It adds a filter for each name that it did
+            // not find before. A match comes into the editor only through a write: the protect setting
+            // makes its comment at BeforeSetContent, and each write then gives SetContent. Thus a read
+            // gets no search of its own, also a read with no_events. The content of a template element
+            // is not in the tree of the document. For this reason, the search also goes through the
+            // content of each template that it finds.
             // The parser of the editor writes each attribute name in lowercase. A browser keeps the
             // letter case of some names, for example viewBox of an svg element. Thus the search adds
             // the filter for the name in lowercase.
@@ -1501,7 +1502,6 @@ jQuery(function(){
                 for(var i = 0; i < nodes.length; i++) attributes_put_back(nodes[i]);
             };
             var names_filtered = function(root){
-                if(!root || !root.querySelectorAll) return;
                 var roots = [root];
                 for(var r = 0; r < roots.length; r++){
                     var elements = roots[r].querySelectorAll("*");
@@ -1519,10 +1519,7 @@ jQuery(function(){
                 }
             };
             editor.on("SetContent", function(){ names_filtered(editor.getBody()); });
-            editor.on("PreProcess", function(e){
-                names_filtered(e.node);
-                guards_added(e.node);
-            });
+            editor.on("PreProcess", function(e){ guards_added(e.node); });
         }
 
         // The page break separator is the pagebreak_separator setting ("<!-- pagebreak -->" by
