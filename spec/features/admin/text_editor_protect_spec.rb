@@ -42,6 +42,31 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     expect(through_the_text_editor(content)).to eq(content)
   end
 
+  # With element_format xhtml, the serializer of TinyMCE removes a "<!--" at the start and a "-->" at
+  # the end of the text of a script or a style. Then it puts the text in a CDATA section or in a
+  # comment.
+  context 'with element_format xhtml' do
+    before do
+      set_up_text_editors(%w[xhtml], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], element_format: 'xhtml', valid_children: '+body[style]'})
+      JS
+    end
+
+    it 'gives back a part at the start and at the end of the text of a script' do
+      content = '<script><% x %></script><script>// <% y %></script>'
+
+      expect(through_the_text_editor(content, id: 'xhtml').delete("\n"))
+        .to eq('<script>// <![CDATA[<% x %>// ]]></script><script>// <![CDATA[// <% y %>// ]]></script>')
+    end
+
+    it 'gives back a part at the end of the text of a style' do
+      content = '<style>p { color: red; } <% x %></style>'
+
+      expect(through_the_text_editor(content, id: 'xhtml').delete("\n"))
+        .to eq('<style><!--p { color: red; } <% x %>--></style>')
+    end
+  end
+
   it 'gives back a part in the text of a text area as it was written' do
     content = '<p>a <textarea>&lt;b&gt; <% x %></textarea></p>'
 

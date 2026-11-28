@@ -1432,6 +1432,33 @@ jQuery(function(){
                 }
             };
             var encoded = function(text){ return tinymce.html.Entities.encodeRaw(text, true); };
+            // With element_format xhtml, a filter of the serializer removes a "<!--" at the start
+            // and a "-->" at the end of the text of a script or a style. Then it puts the text in a
+            // CDATA section or in a comment. That filter runs before the filters of the plugin, and
+            // it can remove the start or the end of a comment of the protect setting. For this
+            // reason, before each read, a guard goes before a comment at the start of the text (and
+            // before a "//" in front of it) and after a comment at the end, in the copy of the
+            // document for the read. The filter for raw text then removes each guard.
+            // Limit: a read with no_events gives no PreProcess, and thus gets no guards.
+            var guard = "mceprotected" + Math.random().toString(36).slice(2) + "x";
+            var guarded_start = /^(\s*)(?=(?:\/\/)?\s*<!--mce:protected )/;
+            var guarded_end = /(<!--mce:protected [\w@*+\-.\/%]*-->)(\s*)$/;
+            var guards_added = function(root){
+                if(editor.settings.element_format !== "xhtml" || !root || !root.querySelectorAll) return;
+                var roots = [root];
+                for(var r = 0; r < roots.length; r++){
+                    var elements = roots[r].querySelectorAll("script, style, template");
+                    for(var i = 0; i < elements.length; i++){
+                        if(elements[i].nodeName === "TEMPLATE"){
+                            if(elements[i].content) roots.push(elements[i].content);
+                            continue;
+                        }
+                        var text = elements[i].textContent;
+                        var with_guards = text.replace(guarded_start, "$1" + guard).replace(guarded_end, "$1" + guard + "$2");
+                        if(with_guards !== text) elements[i].textContent = with_guards;
+                    }
+                }
+            };
             // The editor gets this listener before it loads its plugins. Thus the listener runs before
             // the PreInit listeners of the plugins.
             editor.on("PreInit", function(){
@@ -1440,7 +1467,7 @@ jQuery(function(){
                     for(var i = 0; i < nodes.length; i++){
                         var form = nodes[i].name === "textarea" || nodes[i].name === "title" ? PROTECTED_ENCODED : PROTECTED;
                         for(var child = nodes[i].firstChild; child; child = child.next){
-                            if(child.type === 3) child.value = put_back(child.value, form);
+                            if(child.type === 3) child.value = put_back(child.value.split(guard).join(""), form);
                         }
                     }
                 });
@@ -1492,7 +1519,10 @@ jQuery(function(){
                 }
             };
             editor.on("SetContent", function(){ names_filtered(editor.getBody()); });
-            editor.on("PreProcess", function(e){ names_filtered(e.node); });
+            editor.on("PreProcess", function(e){
+                names_filtered(e.node);
+                guards_added(e.node);
+            });
         }
 
         // The page break separator is the pagebreak_separator setting ("<!-- pagebreak -->" by
