@@ -1425,6 +1425,10 @@ jQuery(function(){
         // The listener of the plugin runs after this one, because the editor gets the hooks before it
         // loads its plugins. Each write with events gets the tokens, also the write of an undo level.
         // A write without events changes nothing, and the plugin does nothing then too.
+        // Limit: the token hides the "<!--" and "-->" of a separator from script_end. Thus a
+        // separator in a comment in the text of a script does not end that comment for the editor.
+        // When a script tag follows it, the editor ends the script at a later closing tag than a
+        // browser does. The read gives back the reading of a browser, and the next load shows it.
         var PAGE_BREAK = '<img src="' + tinymce.Env.transparentSrc + '" class="mce-pagebreak" data-mce-resize="false" data-mce-placeholder />';
         var page_break_separators_kept = function(editor){
             // A token is the prefix of the editor and the number of its spelling in the list. Each
