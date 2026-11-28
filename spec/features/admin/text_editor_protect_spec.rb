@@ -131,6 +131,16 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     expect(answer).to eq('<p><video width="300" height="150"><source src="&lt;% url %&gt;" /></video></p>')
   end
 
+  # With media_filter_html false, the media plugin gives back the content of a video as it is.
+  it 'gives back a part in the text of the content of a video as it was written' do
+    set_up_text_editors(%w[unfiltered], <<~JS)
+      cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], media_filter_html: false})
+    JS
+    answer = through_the_text_editor(%(<p><video><source src="a.mp4"><% x %></video></p>), id: 'unfiltered')
+
+    expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4"><% x %></video></p>')
+  end
+
   # The page break plugin replaces each separator before the editor reads content. The plugin keeps
   # the separator where no page break can be, also in a part.
   context 'with a page break separator in a part' do

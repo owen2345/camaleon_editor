@@ -1474,15 +1474,18 @@ jQuery(function(){
                 // The media plugin shows an iframe, a video, an audio or an object as a preview
                 // element. Its filter for the data-mce-object attribute makes the element again from
                 // the attributes of the preview and from its data-mce-html attribute: the escaped
-                // markup of the content. This filter runs first, because it is added first. The media
-                // plugin parses that markup again. Thus each match goes into it encoded, so that the
-                // match cannot add markup.
+                // markup of the content. This filter runs first, because it is added first. In that
+                // markup, a match in text is a comment, and the match goes back as it was written.
+                // With media_filter_html (the default), the media plugin writes the markup again
+                // when it gets the content: it encodes the text and the attribute values. There an
+                // attribute value holds the comment with "&lt;" and "&gt;". The match goes back
+                // encoded there, so that a quote in the match cannot end the value.
                 editor.serializer.addAttributeFilter("data-mce-object", function(nodes){
                     for(var i = 0; i < nodes.length; i++){
                         attributes_put_back(nodes[i]);
                         var html = nodes[i].attr("data-mce-html");
                         if(!html || html.indexOf("mce%3Aprotected") === -1) continue;
-                        html = put_back(put_back(unescape(html), PROTECTED, encoded), PROTECTED_ENCODED, encoded);
+                        html = put_back(put_back(unescape(html), PROTECTED), PROTECTED_ENCODED, encoded);
                         nodes[i].attr("data-mce-html", escape(html));
                     }
                 });
