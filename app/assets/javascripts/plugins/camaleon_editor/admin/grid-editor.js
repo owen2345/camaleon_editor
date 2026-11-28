@@ -1406,12 +1406,13 @@ jQuery(function(){
             });
         }
 
-        // The page break separator is "<!-- pagebreak -->", in each letter case. Before the editor
-        // reads content, its page break plugin replaces each separator with the markup of a
-        // placeholder image. The plugin works on the content as a string. It also replaces a separator in the text of a
-        // script or a text area, and in an attribute value. There, the markup does not become an
-        // image: it stays text, and the editor gives it back. In an attribute value, the quotes of
-        // the markup also end the value too early.
+        // The page break separator is the pagebreak_separator setting ("<!-- pagebreak -->" by
+        // default), in each letter case. Before the editor reads content, its page break plugin
+        // replaces each separator with the markup of a placeholder image. The plugin works on the
+        // content as a string. It also replaces a separator in the text of a script or a text area,
+        // and in an attribute value. There, the markup does not become an image: it stays text, and
+        // the editor gives it back. In an attribute value, the quotes of the markup also end the
+        // value too early.
         // For this reason, the listener replaces each separator before the plugin does, with a token
         // that holds no markup characters. It keeps each separator as it was written. The plugin then
         // finds no separator, and each parse keeps the token where it is. After the write, each token
