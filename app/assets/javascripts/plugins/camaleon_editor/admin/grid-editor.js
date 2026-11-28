@@ -1409,16 +1409,20 @@ jQuery(function(){
         // The page break separator is the pagebreak_separator setting ("<!-- pagebreak -->" by
         // default), in each letter case. Before the editor reads content, its page break plugin
         // replaces each separator with the markup of a placeholder image. The plugin works on the
-        // content as a string. Thus it also replaces a separator in the text of a script, in a
-        // comment and in an attribute value, where the markup stays text.
+        // content as a string. Thus it also replaces a separator where no image can be: in the text
+        // of a script, in a comment and in an attribute value. There the markup stays text, and in
+        // an attribute value its quotes end the value.
         // For this reason, the listener replaces each separator with a token before the plugin runs:
         // the editor gets the hooks before it loads its plugins. After the write, a token in text
-        // becomes the placeholder image. Each other token becomes the separator as it was written.
+        // that is not raw text (the text of a script, for example) becomes the placeholder image.
+        // Each other token becomes the separator as it was written, escaped in a part that the
+        // protect setting keeps.
         // PAGE_BREAK is the markup that the plugin writes (TinyMCE 4.7.4 to 4.9).
         // Limit: the token hides the "<!--" and "-->" of a separator from script_end. Thus a
         // separator in a comment in the text of a script does not end that comment for the editor.
-        // When a script tag follows it, the editor ends the script at a later closing tag than a
-        // browser does. The read gives back the reading of a browser, and the next load shows it.
+        // With a script tag in that comment, before or after the separator, the editor ends the
+        // script later than a browser. The read gives back the reading of a browser, and the next
+        // load shows it.
         var PAGE_BREAK = '<img src="' + tinymce.Env.transparentSrc + '" class="mce-pagebreak" data-mce-resize="false" data-mce-placeholder />';
         var page_break_separators_kept = function(editor){
             // A token is the prefix of the editor and the number of its spelling. Each spelling keeps
@@ -1439,8 +1443,9 @@ jQuery(function(){
                 });
             });
             // A plugin can keep a part of the content out of the document, for example the head that
-            // the fullpage plugin adds to each read. This listener puts back the tokens of each read.
-            // It is added at PreInit, so that it runs after the listeners of the plugins.
+            // the fullpage plugin adds to each read. This listener changes each token of a read back
+            // to its separator. It is added at PreInit, so that it runs after the listeners of the
+            // plugins.
             // Limit: the Document properties dialog of the fullpage plugin shows the tokens of that
             // head. The text editors of Camaleon do not load the fullpage plugin.
             editor.on("PreInit", function(){
