@@ -1406,6 +1406,101 @@ jQuery(function(){
             });
         }
 
+        // The page break separator is the pagebreak_separator setting ("<!-- pagebreak -->" by
+        // default), in each letter case. Before the editor reads content, its page break plugin
+        // replaces each separator with the markup of a placeholder image. The plugin works on the
+        // content as a string. Thus it also replaces a separator where no image can be: in a comment,
+        // in an attribute value and in raw text. There the markup stays text, and in an attribute
+        // value its quotes end the value. Raw text is the text of a script, a text area or a similar
+        // element.
+        // For this reason, the listener replaces each separator with a token before the plugin runs:
+        // the editor gets the hooks before it loads its plugins. After the write, a token in other
+        // text becomes the placeholder image. Each other token becomes the separator as it was
+        // written. In a comment that the protect setting makes, the separator is also escaped.
+        // PAGE_BREAK is the markup that the plugin writes (TinyMCE 4.7.4 to 4.9).
+        // Limit: the token hides the "<!--" and "-->" of a separator from script_end. Thus a
+        // separator in a comment in the text of a script does not end that comment for the editor.
+        // With a script tag in that comment, before or after the separator, the editor ends the
+        // script later than a browser. The read gives back the reading of a browser, and the next
+        // load shows it.
+        var PAGE_BREAK = '<img src="' + tinymce.Env.transparentSrc + '" class="mce-pagebreak" data-mce-resize="false" data-mce-placeholder />';
+        var page_break_separators_kept = function(editor){
+            // A token is the prefix of the editor and the number of its spelling. Each spelling keeps
+            // its number while the editor exists, because a SetContent can find the tokens of an
+            // earlier write.
+            var prefix = "mcepagebreak" + Math.random().toString(36).slice(2) + "n", spellings = [], numbers = Object.create(null);
+            var tokens = new RegExp(prefix + "(\\d+)x", "g");
+            var as_written = function(text, encode){
+                return text.replace(tokens, function(token, n){ return encode ? encode(spellings[n]) : spellings[n]; });
+            };
+            editor.on("BeforeSetContent", function(e){
+                if(!editor.plugins.pagebreak || typeof e.content !== "string") return;
+                var separator = editor.getParam("pagebreak_separator", "<!-- pagebreak -->");
+                var found = new RegExp(separator.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"), "gi");
+                e.content = e.content.replace(found, function(spelling){
+                    if(!(spelling in numbers)) numbers[spelling] = spellings.push(spelling) - 1;
+                    return prefix + numbers[spelling] + "x";
+                });
+            });
+            // A plugin can keep a part of the content out of the document, for example the head that
+            // the fullpage plugin adds to each read. This listener changes each token of a read back
+            // to its separator. It is added at PreInit, so that it runs after the listeners of the
+            // plugins.
+            // Limit: the Document properties dialog of the fullpage plugin shows the tokens of that
+            // head. The text editors of Camaleon do not load the fullpage plugin.
+            editor.on("PreInit", function(){
+                editor.on("GetContent", function(e){
+                    if(spellings.length && typeof e.content === "string") e.content = as_written(e.content);
+                });
+            });
+            editor.on("SetContent", function(){
+                if(!spellings.length) return;
+                var raw_text = editor.schema.getSpecialElements(), roots = [editor.getBody()], images = [], node, i;
+                // The content of a template element is not in the tree of the document. For this
+                // reason, the walk also goes through the content of each template that it finds.
+                for(var r = 0; r < roots.length; r++){
+                    // elements, texts and comments
+                    var walker = editor.getDoc().createTreeWalker(roots[r], 1 | 4 | 128, null, false);
+                    while((node = walker.nextNode())){
+                        if(node.nodeType === 1){
+                            if(node.nodeName === "TEMPLATE" && node.content) roots.push(node.content);
+                            // The value is set on the attribute itself: setAttribute() of an older
+                            // browser refuses some names that the parser keeps (for example "1x").
+                            for(i = 0; i < node.attributes.length; i++){
+                                if(node.attributes[i].value.indexOf(prefix) !== -1)
+                                    node.attributes[i].value = as_written(node.attributes[i].value);
+                            }
+                        }
+                        else if(node.data.indexOf(prefix) === -1) continue;
+                        // The protect setting keeps a part of the content as an escaped comment.
+                        // The separator is escaped there too, so that no "-->" ends the comment.
+                        else if(node.nodeType === 8 && node.data.indexOf("mce:protected ") === 0)
+                            node.data = as_written(node.data, escape);
+                        else if(node.nodeType === 8 || raw_text.hasOwnProperty(node.parentNode.nodeName.toLowerCase()))
+                            node.data = as_written(node.data);
+                        else images.push(node);
+                    }
+                }
+                if(!images.length) return;
+                // The image as the editor makes it from the markup of the plugin.
+                var image = new tinymce.html.Serializer({validate: editor.settings.validate}, editor.schema)
+                    .serialize(editor.parser.parse(PAGE_BREAK, {forced_root_block: false, isRootContent: true}));
+                for(i = 0; i < images.length; i++){
+                    // Each token is split off from its text, and an image takes its place. The split
+                    // keeps a caret in the text where it was. An empty text goes out.
+                    var text = images[i], at, token;
+                    while((at = text.data.search(tokens)) !== -1){
+                        token = text.splitText(at);
+                        if(!text.data) text.parentNode.removeChild(text);
+                        text = token.splitText(token.data.match(tokens)[0].length);
+                        token.parentNode.insertBefore(editor.dom.createFragment(image), token);
+                        token.parentNode.removeChild(token);
+                    }
+                    if(!text.data) text.parentNode.removeChild(text);
+                }
+            });
+        }
+
         // An undo level holds the markup of the editor's document, not a read of its content. When
         // the editor writes a level back, it reads the content of a script as text, and the markup
         // of the marks becomes part of the script text. For this reason, the listener removes the
@@ -1466,7 +1561,7 @@ jQuery(function(){
             });
         }
 
-        // Each text editor of the page gets the eight hooks when TinyMCE adds it, before it reads its
+        // Each text editor of the page gets the nine hooks when TinyMCE adds it, before it reads its
         // settings. The hooks of core do not reach each editor. The settings hook runs when core
         // makes its settings, and the editor hooks run from the setup of those settings. A page can
         // add its own lists to the settings of core, pass its own setup, or set up an editor
@@ -1477,6 +1572,7 @@ jQuery(function(){
             script_takes_no_paragraph(added.editor);
             script_ends_as_in_a_browser(added.editor);
             script_text_alone(added.editor);
+            page_break_separators_kept(added.editor);
             undo_levels_without_marks(added.editor);
             content_at_unload(added.editor);
             grid_takes_text_editor(added.editor);
