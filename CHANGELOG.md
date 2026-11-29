@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fix: a comment that nothing closes hides its script in a text editor
+
+A text editor reads a comment that nothing closes up to the end of the content, as a browser does. A script after the start of the comment no longer comes back as a script that runs. The editor returns the comment with its end added. [#31](https://github.com/owen2345/camaleon_editor/pull/31).
+
 ### Fix: a text editor gives back each part that the protect setting keeps
 
 A part in raw text or in an attribute value no longer comes back as an escaped `<!--mce:protected` comment. Raw text is the text of a script, a text area or a similar element. There the part comes back as it was written. An attribute value gets the part with the encoding of an attribute value. [#30](https://github.com/owen2345/camaleon_editor/pull/30).
