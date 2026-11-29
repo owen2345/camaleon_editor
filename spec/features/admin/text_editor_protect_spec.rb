@@ -161,6 +161,22 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     expect(answer).to eq('<p data-x="&lt;% x %&gt;">a</p>')
   end
 
+  # The search for the attribute names walks the body only after a write that holds a part.
+  it 'gives back a part in an attribute value that an insert adds after a write with no part' do
+    answer = page.evaluate_script(<<~JS)
+      (function(){
+        var editor = tinymce.get('protected');
+        editor.setContent('<p>a</p>');
+        editor.selection.select(editor.getBody().firstChild, true);
+        editor.selection.collapse(false);
+        editor.insertContent('<span data-inserted="<% y %>">b</span>');
+        return editor.getContent();
+      })()
+    JS
+
+    expect(answer).to eq('<p>a<span data-inserted="&lt;% y %&gt;">b</span></p>')
+  end
+
   # The media plugin shows an iframe as a preview element, and makes the iframe again at a read.
   it 'gives back a part in an attribute value of an iframe that the media plugin shows' do
     answer = through_the_text_editor(%(<p><iframe src="<% url %>"></iframe></p>))

@@ -1554,7 +1554,11 @@ jQuery(function(){
             // filter of the parser does not see that style, so the preview has no data-mce-style.
             // Then the serializer writes the style again at a read, and breaks a match. For this
             // reason, the search also copies such a style into data-mce-style as it was written.
+            // The search walks the body only when the content of the write holds a match. Each
+            // SetContent gives that content as a string. There the serializer encodes the "<" and
+            // ">" of a comment in an attribute value, and data-mce-html holds the comment escaped.
             var filtered = Object.create(null);
+            var part_written = /mce(?::|%3A)protected/;
             var attribute_filter = function(nodes){
                 for(var i = 0; i < nodes.length; i++) attributes_put_back(nodes[i]);
             };
@@ -1571,7 +1575,9 @@ jQuery(function(){
                     }
                 });
             };
-            editor.on("SetContent", function(){ names_filtered(editor.getBody()); });
+            editor.on("SetContent", function(e){
+                if(typeof e.content !== "string" || part_written.test(e.content)) names_filtered(editor.getBody());
+            });
             editor.on("PreProcess", function(e){ guards_added(e.node); });
             // The filter for data-mce-object leaves each match in the text of media content as a
             // comment with the guard in its name. Only that filter writes such a comment.
