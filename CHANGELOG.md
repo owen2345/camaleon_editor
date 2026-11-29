@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Fix: a comment with a protected part comes back as it was written
+### Fix: a comment with a match comes back as it was written
 
 On a page that gives a text editor the `protect` setting, a comment with a match no longer loses the match at a save. A `-->` no longer shows as text after it. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
 
