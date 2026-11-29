@@ -1606,8 +1606,10 @@ jQuery(function(){
             };
             // In raw text and in an attribute value, the comment of the protect setting is text. The
             // separator is escaped in that comment too, so that protected_parts_kept finds its end.
+            // In the markup of the content of a media element, the comment in an attribute value has
+            // "&lt;" and "&gt;".
             var as_written_in_text = function(text){
-                return as_written(text.replace(PROTECTED, function(comment){ return as_written(comment, escape); }));
+                return as_written(text.replace(PROTECTED_EITHER, function(comment){ return as_written(comment, escape); }));
             };
             editor.on("BeforeSetContent", function(e){
                 if(!editor.plugins.pagebreak || typeof e.content !== "string") return;
@@ -1642,9 +1644,14 @@ jQuery(function(){
                             if(node.nodeName === "TEMPLATE" && node.content) roots.push(node.content);
                             // The value is set on the attribute itself: setAttribute() of an older
                             // browser refuses some names that the parser keeps (for example "1x").
+                            // The media plugin keeps the markup of the content of a media element in
+                            // data-mce-html, escaped. The walk changes the tokens of that markup, and
+                            // then escapes it again.
                             for(i = 0; i < node.attributes.length; i++){
-                                if(node.attributes[i].value.indexOf(prefix) !== -1)
-                                    node.attributes[i].value = as_written_in_text(node.attributes[i].value);
+                                var attribute = node.attributes[i];
+                                if(attribute.value.indexOf(prefix) === -1) continue;
+                                attribute.value = attribute.name === "data-mce-html" ?
+                                    escape(as_written_in_text(unescape(attribute.value))) : as_written_in_text(attribute.value);
                             }
                         }
                         else if(node.data.indexOf(prefix) === -1) continue;

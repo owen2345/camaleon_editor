@@ -242,6 +242,16 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
       expect(answer).to eq('<p title="&lt;% &lt;!-- pagebreak --&gt; %&gt;">a</p>')
     end
+
+    # The media plugin keeps the content of a video escaped in an attribute of the preview element.
+    it 'gives back the part in the content of a video' do
+      part = '<% <!-- pagebreak --> %>'
+      answer = through_the_text_editor(%(<p><video><source src="#{part}">#{part}</video></p>))
+
+      expect(answer).to eq(
+        %(<p><video width="300" height="150"><source src="&lt;% &lt;!-- pagebreak --&gt; %&gt;" />#{part}</video></p>)
+      )
+    end
   end
 
   it 'leaves the content of a text editor without the protect setting as the editor gives it' do
