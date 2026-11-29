@@ -1530,6 +1530,9 @@ jQuery(function(){
                 // PostProcess puts back the match as it was written. A read with no_events or in the
                 // tree format gives no PostProcess. There the match goes back now, encoded while
                 // media_filter_html is true, else as it was written.
+                // With media_filter_html false, the markup is the content as it was written. There
+                // the comment in an attribute value has no "&lt;" and "&gt;", so the match goes back
+                // as it was written, as in text.
                 // Limit: with media_filter_html true, the sanitizer also writes each style attribute
                 // of that markup again, when it gets the content and at each read. A match that is a
                 // whole declaration then comes back as the escaped comment. A match in a color value
