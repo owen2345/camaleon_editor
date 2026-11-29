@@ -391,6 +391,23 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
+    # insertContent gives the content to the listeners with the selection flag. TinyMCE adds the caret
+    # after the content before its parser reads it.
+    it 'gives back a comment that insertContent adds as it was written' do
+      answer = page.evaluate_script(<<~JS)
+        (function(){
+          var editor = tinymce.get('protected');
+          editor.setContent('<p>a</p>');
+          editor.selection.select(editor.getBody(), true);
+          editor.selection.collapse(false);
+          editor.insertContent('<!-- note <% x %> -->');
+          return editor.getContent();
+        })()
+      JS
+
+      expect(answer.delete("\n")).to eq('<p>a<!-- note <% x %> --></p>')
+    end
+
     it 'gives back each comment with two parts as it was written' do
       content = '<p>a</p><!-- <% x %> and <% y %> --><p>b</p><!-- <% z %> --!><p>c</p>'
 
