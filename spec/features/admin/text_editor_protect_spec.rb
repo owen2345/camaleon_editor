@@ -431,6 +431,21 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content).delete("\n")).to eq(content.delete("\n"))
     end
 
+    # A browser reads a NUL in a comment as the replacement character (U+FFFD). The script writes each
+    # NUL of the content that the editor gives back as "NUL".
+    it 'gives back a comment with a NUL as it was written' do
+      answer = page.evaluate_script(<<~JS)
+        (function(){
+          var editor = tinymce.get('protected');
+          var nul = String.fromCharCode(0);
+          editor.setContent('<p>a</p><!-- a' + nul + 'b <% x %> --><p>b</p>');
+          return editor.getContent().split(nul).join('NUL');
+        })()
+      JS
+
+      expect(answer.delete("\n")).to eq('<p>a</p><!-- aNULb <% x %> --><p>b</p>')
+    end
+
     it 'gives back a comment with a part and a page break separator as it was written' do
       content = '<p>a</p><!-- <% x %> <!-- pagebreak --><p>b</p>'
 

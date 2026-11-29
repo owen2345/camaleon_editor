@@ -1739,8 +1739,9 @@ jQuery(function(){
                 var in_browser = browser_comments(e.content), content = "", at = 0;
                 for(var i = 0; i < comments.length; i++){
                     var text = comments[i];
-                    // A browser reads a CR, or a CR and a LF, as one LF.
-                    var data = as_written(text).replace(/\r\n?/g, "\n");
+                    // A browser reads a CR, or a CR and a LF, as one LF. It reads a NUL in a comment
+                    // as the replacement character (U+FFFD).
+                    var data = as_written(text).replace(/\r\n?/g, "\n").replace(/\0/g, String.fromCharCode(0xFFFD));
                     if(!in_browser[data]) continue;
                     // The marker is in the copy only one time, so the search finds the comment.
                     // The parser adds a space before a comment text that starts with ">". A browser
