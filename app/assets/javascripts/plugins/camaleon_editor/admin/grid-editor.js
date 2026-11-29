@@ -1477,7 +1477,7 @@ jQuery(function(){
                 });
             };
             // The filters for the text of the special elements. TinyMCE reads the content of a special
-            // element as one text. Each filter removes the guards first.
+            // element as one text node. Each filter removes the guards first.
             var raw_text_names = Object.create(null);
             var texts_put_back = function(nodes, put){
                 for(var i = 0; i < nodes.length; i++){
@@ -1593,15 +1593,21 @@ jQuery(function(){
             };
             // A plugin can add a special element at its PreInit, after the filter above. The media
             // plugin adds video, audio and object. A browser reads their content as markup, so the
-            // comment of a match in text is a comment there. In an attribute value, the comment has
-            // "&lt;" and "&gt;". Such content stays in the document only where the media plugin
-            // shows no preview, for example in a data-ephox-embed-iri element. After each write with
-            // a match, the search adds a filter for each special element that has none. It puts
-            // back a match in text as written, and a match in an attribute value encoded.
+            // comment of a match in text is a comment there. In an attribute value and in the text of
+            // a text area or a title, the comment has "&lt;" and "&gt;". Such content stays in the
+            // document only where the media plugin shows no preview, for example in a
+            // data-ephox-embed-iri element. After each write with a match, the search adds a filter
+            // for each special element that has none. It puts back a match in an attribute value
+            // encoded, and each other match as written.
+            // A browser writes a quote in an attribute value as "&quot;". Thus a tag ends at the first
+            // ">" after its quoted values.
+            var in_markup = new RegExp('<[a-zA-Z][^>"]*(?:"[^"]*"[^>"]*)*>|' + PROTECTED_EITHER.source, "g");
             var markup_filter = function(nodes){
                 texts_put_back(nodes, function(text){
-                    return text.replace(PROTECTED_EITHER, function(comment, part, encoded_part){
-                        return part === undefined ? encoded(unescape(encoded_part)) : unescape(part);
+                    return text.replace(in_markup, function(found, part, encoded_part){
+                        if(part === undefined && encoded_part === undefined)
+                            return put_back(put_back(found, PROTECTED), PROTECTED_ENCODED, encoded);
+                        return unescape(part === undefined ? encoded_part : part);
                     });
                 });
             };

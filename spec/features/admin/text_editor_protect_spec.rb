@@ -196,11 +196,13 @@ RSpec.describe 'parts that the protect setting keeps', :js do
   # browser reads the content of the media element as markup.
   it 'gives back a part in the content of a video that the media plugin does not show' do
     answer = through_the_text_editor(
-      %(<div data-ephox-embed-iri="/x"><video><% x %><source src="<% url %>"></video></div>)
+      %(<div data-ephox-embed-iri="/x"><video><% x %><source src="<% url %>"><textarea><% y %></textarea></video></div>)
     )
 
-    expect(answer.delete("\n"))
-      .to eq('<div data-ephox-embed-iri="/x"><video><% x %><source src="&lt;% url %&gt;"></video></div>')
+    expect(answer.delete("\n")).to eq(
+      '<div data-ephox-embed-iri="/x"><video><% x %><source src="&lt;% url %&gt;">' \
+      '<textarea><% y %></textarea></video></div>'
+    )
   end
 
   # The serializer reads the content of a video as text, and keeps each attribute there.
