@@ -391,25 +391,6 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
-    # An undo gives the markup of the editor to the listeners again, with the protected part of the
-    # comment.
-    it 'gives back the comment as it was written after an undo' do
-      answer = page.evaluate_script(<<~JS)
-        (function(){
-          var editor = tinymce.get('protected');
-          editor.setContent('<p>a</p><!-- note <% x %> --><p>b</p>');
-          editor.undoManager.clear();
-          editor.undoManager.add();
-          editor.getBody().lastChild.textContent = 'c';
-          editor.undoManager.add();
-          editor.undoManager.undo();
-          return editor.getContent();
-        })()
-      JS
-
-      expect(answer.delete("\n")).to eq('<p>a</p><!-- note <% x %> --><p>b</p>')
-    end
-
     # insertContent gives the content to the listeners with the selection flag. TinyMCE adds the caret
     # after the content before its parser reads it.
     it 'gives back a comment that insertContent adds as it was written' do
@@ -517,6 +498,48 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       content = '<p>a</p><!-- note <% x %> --><p>b</p>'
 
       expect(through_the_text_editor(content, id: 'unprotected').delete("\n")).to eq(content)
+    end
+  end
+
+  # An undo writes the markup of the editor again in the raw format. There each match is already the
+  # comment of the protect setting, and TinyMCE writes the matches again.
+  context 'with an undo' do
+    # The content that the text editor with the field id `id` returns after it gets the markup, gets a
+    # new paragraph and undoes that change.
+    def after_an_undo(markup, id: 'protected')
+      page.evaluate_script(<<~JS, markup, id)
+        (function(markup, id){
+          var editor = tinymce.get(id);
+          editor.setContent(markup);
+          editor.undoManager.clear();
+          editor.undoManager.add();
+          editor.getBody().appendChild(editor.getDoc().createElement('p')).textContent = 'c';
+          editor.undoManager.add();
+          editor.undoManager.undo();
+          return editor.getContent();
+        })(arguments[0], arguments[1])
+      JS
+    end
+
+    it 'gives back a part in text, in an attribute value and in a comment as before the change' do
+      answer = after_an_undo('<p>a <% x %> b</p><p title="<% y %>">t</p><!-- note <% z %> -->')
+
+      expect(answer.delete("\n")).to eq('<p>a <% x %> b</p><p title="&lt;% y %&gt;">t</p><!-- note <% z %> -->')
+    end
+
+    # escape() keeps letters, digits and "@*_+-./". A pattern of only such characters matches again in
+    # the comment of the protect setting.
+    [
+      '<p>a @@name@@ b</p>',
+      '<p title="x @@name@@">a</p>',
+      '<script>var a = "@@name@@";</script>',
+      '<p>a</p><!-- note @@name@@ -->'
+    ].each do |content|
+      it "gives back #{content} as before the change with a pattern of only the characters that escape() keeps" do
+        set_up_text_editors(%w[letters], 'cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+@@/g]})')
+
+        expect(after_an_undo(content, id: 'letters').delete("\n")).to eq(content)
+      end
     end
   end
 

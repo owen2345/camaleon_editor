@@ -1650,6 +1650,68 @@ jQuery(function(){
             });
         }
 
+        // A marker takes the place of a match of the protect setting in a copy of the content. It has
+        // only letters: the prefix, the number of the match in letters, and "z". Thus a marker cannot
+        // end a comment or a tag. The prefix has random letters, so that the content cannot spell it.
+        // A match of a later pattern can hold a marker. Its part then holds the earlier match.
+        var match_markers = function(name){
+            var prefix = "mce" + name + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "q";
+            var found = new RegExp(prefix + "([a-j]+)z", "g");
+            var markers = {
+                prefix: prefix,
+                as_written: function(text, parts){
+                    return text.replace(found, function(marker, letters){
+                        return parts[Number(letters.replace(/[a-j]/g, function(letter){ return "abcdefghij".indexOf(letter); }))];
+                    });
+                },
+                // Writes each match as a marker, and adds the match to parts.
+                marked: function(content, patterns, parts){
+                    tinymce.each(patterns, function(pattern){
+                        content = content.replace(pattern, function(part){
+                            var n = parts.push(markers.as_written(part, parts)) - 1;
+                            return prefix + String(n).replace(/\d/g, function(digit){ return "abcdefghij".charAt(digit); }) + "z";
+                        });
+                    });
+                    return content;
+                }
+            };
+            return markers;
+        };
+
+        // An undo writes a level again with the raw format. A level is the markup of the editor, where
+        // each match is already the comment of the protect setting. TinyMCE writes the matches of the
+        // content again, also in that comment. escape() keeps letters, digits and "@*_+-./". Thus a
+        // pattern of only such characters matches again in the comment. Then the comment holds a second
+        // comment, and the read gives back each such match broken: in text, in an attribute value and
+        // in raw text.
+        // For this reason, the listener writes each match in such a comment as a marker before TinyMCE
+        // writes the matches. A second listener then puts back each match. TinyMCE adds its listener
+        // after PreInit, so the second listener is added at init. Before init, the first listener
+        // changes nothing. A match outside such a comment stays, for example in a raw write of a page,
+        // and TinyMCE writes it as a comment.
+        // The comment can have each form of PROTECTED_EITHER, and data-mce-html holds it escaped. Its
+        // part ends before the "--" of its end.
+        // The listener runs before protected_comments_kept, so that listener finds no match in such a
+        // comment.
+        var PROTECTED_PART = /mce(?::|%3A)protected(?: |%20)[\w@*+\-.\/%]*?(?=--(?:>|&gt;|%3E|%26gt%3B))/g;
+        var matches_protected_once = function(editor){
+            var patterns = editor.settings.protect;
+            if(!patterns) return;
+            var markers = match_markers("protectedonce"), ready = false;
+            editor.on("BeforeSetContent", function(e){
+                if(!ready || typeof e.content !== "string") return;
+                var parts = [];
+                e.content = e.content.replace(PROTECTED_PART, function(part){ return markers.marked(part, patterns, parts); });
+                if(parts.length) e.protected_once_parts = parts;
+            });
+            editor.on("init", function(){
+                ready = true;
+                editor.on("BeforeSetContent", function(e){
+                    if(e.protected_once_parts) e.content = markers.as_written(e.content, e.protected_once_parts);
+                });
+            });
+        }
+
         // TinyMCE writes each match of the protect setting as a comment. In a comment of the content,
         // the end of that comment also ends the comment around it. The rest of the comment around it
         // then shows as text, and the match comes back escaped.
@@ -1708,24 +1770,12 @@ jQuery(function(){
             };
             // The listener makes the schema at its first run, when the settings are final.
             var schema = null;
-            var prefix = "mceprotectedcomment" + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "q";
-            var markers = new RegExp(prefix + "([a-j]+)z", "g");
-            var marker = function(n){
-                return prefix + String(n).replace(/\d/g, function(digit){ return "abcdefghij".charAt(digit); }) + "z";
-            };
-            var number = function(letters){
-                return Number(letters.replace(/[a-j]/g, function(letter){ return "abcdefghij".indexOf(letter); }));
-            };
+            var markers = match_markers("protectedcomment");
             editor.on("BeforeSetContent", function(e){
                 if(typeof e.content !== "string") return;
                 var parts = [], comments = [];
-                var as_written = function(text){
-                    return text.replace(markers, function(found, letters){ return parts[number(letters)]; });
-                };
-                var copy = e.content;
-                tinymce.each(patterns, function(pattern){
-                    copy = copy.replace(pattern, function(part){ return marker(parts.push(as_written(part)) - 1); });
-                });
+                var as_written = function(text){ return markers.as_written(text, parts); };
+                var copy = markers.marked(e.content, patterns, parts);
                 if(!parts.length) return;
                 if(!schema){
                     schema = new tinymce.html.Schema(editor.settings);
@@ -1733,7 +1783,7 @@ jQuery(function(){
                 }
                 new tinymce.html.SaxParser({
                     validate: editor.settings.validate, allow_conditional_comments: true,
-                    comment: function(text){ if(text.indexOf(prefix) !== -1) comments.push(text); }
+                    comment: function(text){ if(text.indexOf(markers.prefix) !== -1) comments.push(text); }
                 }, schema).parse(copy);
                 if(!comments.length) return;
                 var in_browser = browser_comments(e.content), content = "", at = 0;
@@ -1934,7 +1984,7 @@ jQuery(function(){
             });
         }
 
-        // Each text editor of the page gets the eleven hooks when TinyMCE adds it, before it reads its
+        // Each text editor of the page gets the twelve hooks when TinyMCE adds it, before it reads its
         // settings. The hooks of core do not reach each editor. The settings hook runs when core
         // makes its settings, and the editor hooks run from the setup of those settings. A page can
         // add its own lists to the settings of core, pass its own setup, or set up an editor
@@ -1945,6 +1995,7 @@ jQuery(function(){
             script_takes_no_paragraph(added.editor);
             script_ends_as_in_a_browser(added.editor);
             script_text_alone(added.editor);
+            matches_protected_once(added.editor);
             protected_comments_kept(added.editor);
             protected_parts_kept(added.editor);
             page_break_separators_kept(added.editor);

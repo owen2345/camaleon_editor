@@ -101,6 +101,9 @@ page that loads the grid editor, a match also comes back in these places:
   `media_filter_html: true`, a match in an attribute value there comes back encoded.
 - In a comment, as it was written, with the whole comment.
 
+A match also comes back after an undo, also for a pattern of only the characters that `escape()`
+keeps: letters, digits and `@*_+-./`.
+
 Limits:
 
 - In a comment that nothing closes, the first match ends the comment, and comes back escaped.
