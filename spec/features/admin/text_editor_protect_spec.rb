@@ -124,6 +124,17 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     expect(answer).to eq('<p><svg viewbox="&lt;% box %&gt;">a</svg></p>')
   end
 
+  # In an svg, a title is not raw text. A browser reads the comment of the part as a comment node,
+  # and writes it as it is, not with "&lt;" and "&gt;".
+  it 'gives back a part in the text of a title in an svg as it was written' do
+    set_up_text_editors(%w[drawings], <<~JS)
+      cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], extended_valid_elements: 'svg[*]'})
+    JS
+    answer = through_the_text_editor('<p><svg><title><% x %></title></svg></p>', id: 'drawings')
+
+    expect(answer.delete("\n")).to eq('<p><svg><title><% x %></title></svg></p>')
+  end
+
   # The parser of TinyMCE writes each style attribute again. It splits each declaration at its first
   # colon and lowercases a color value. A style attribute without a part is still written again.
   it 'gives back a style attribute with a part as it was written' do

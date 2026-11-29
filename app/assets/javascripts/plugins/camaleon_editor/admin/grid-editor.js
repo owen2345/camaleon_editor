@@ -1420,10 +1420,16 @@ jQuery(function(){
         // A browser writes the text of a text area or a title with "&lt;" and "&gt;", also the start
         // and the end of the comment.
         var PROTECTED_ENCODED = /&lt;!--mce:protected ([\w@*+\-.\/%]*)--&gt;/g;
+        // In an svg, a title or a text area is not raw text. There a browser reads the comment as a
+        // comment node and writes it as it is. Thus each form of the comment can be there.
+        var PROTECTED_EITHER = new RegExp(PROTECTED.source + "|" + PROTECTED_ENCODED.source, "g");
         var protected_parts_kept = function(editor){
             if(!editor.settings.protect) return;
             var put_back = function(text, form, encode){
-                return text.replace(form, function(comment, part){ return encode ? encode(unescape(part)) : unescape(part); });
+                return text.replace(form, function(comment, part, encoded_part){
+                    if(part === undefined) part = encoded_part;
+                    return encode ? encode(unescape(part)) : unescape(part);
+                });
             };
             var attributes_put_back = function(node){
                 for(var i = 0; i < node.attributes.length; i++){
@@ -1497,7 +1503,7 @@ jQuery(function(){
                 var names = Object.keys(editor.schema.getSpecialElements()).join(",");
                 editor.serializer.addNodeFilter(names, function(nodes){
                     for(var i = 0; i < nodes.length; i++){
-                        var form = nodes[i].name === "textarea" || nodes[i].name === "title" ? PROTECTED_ENCODED : PROTECTED;
+                        var form = nodes[i].name === "textarea" || nodes[i].name === "title" ? PROTECTED_EITHER : PROTECTED;
                         for(var child = nodes[i].firstChild; child; child = child.next){
                             if(child.type === 3) child.value = put_back(child.value.split(guard).join(""), form);
                         }
