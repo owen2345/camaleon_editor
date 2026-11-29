@@ -281,4 +281,11 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
     expect(through_the_text_editor(content, id: 'unprotected').delete("\n")).to eq(content)
   end
+
+  it 'keeps a page break separator in text like a protected part, in an editor without the protect setting' do
+    set_up_text_editors(%w[unprotected], 'cama_get_tinymce_settings({selector: selector})')
+    content = "<script>var a = '<!--mce:protected <!-- pagebreak -->-->';</script>"
+
+    expect(through_the_text_editor(content, id: 'unprotected').delete("\n")).to eq(content)
+  end
 end

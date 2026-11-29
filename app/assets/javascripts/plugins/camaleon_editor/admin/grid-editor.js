@@ -1618,8 +1618,10 @@ jQuery(function(){
             // In raw text and in an attribute value, the comment of the protect setting is text. The
             // separator is escaped in that comment too, so that protected_parts_kept finds its end.
             // In the markup of the content of a media element, the comment in an attribute value has
-            // "&lt;" and "&gt;".
+            // "&lt;" and "&gt;". An editor without the protect setting makes no such comment, so there
+            // the text keeps each separator as it was written.
             var as_written_in_text = function(text){
+                if(!editor.settings.protect) return as_written(text);
                 return as_written(text.replace(PROTECTED_EITHER, function(comment){ return as_written(comment, escape); }));
             };
             editor.on("BeforeSetContent", function(e){
