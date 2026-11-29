@@ -1522,6 +1522,10 @@ jQuery(function(){
                 // PostProcess puts back the match as it was written. A read with no_events or in the
                 // tree format gives no PostProcess. There the match goes back now, encoded while
                 // media_filter_html is true, else as it was written.
+                // Limit: with media_filter_html true, the sanitizer also writes each style attribute
+                // of that markup again, when it gets the content and at each read. A match that is a
+                // whole declaration then comes back as the escaped comment. A match in a color value
+                // comes back in lowercase.
                 editor.serializer.addAttributeFilter("data-mce-object", function(nodes, name, args){
                     var later = !args.no_events && args.format !== "tree";
                     var filter_on = editor.getParam("media_filter_html", true);
