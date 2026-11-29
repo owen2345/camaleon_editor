@@ -1546,12 +1546,19 @@ jQuery(function(){
             // The parser of the editor writes each attribute name in lowercase. A browser keeps the
             // letter case of some names, for example viewBox of an svg element. Thus the search adds
             // the filter for the name in lowercase.
+            // The media plugin gives the style of a media element to its preview element. The style
+            // filter of the parser does not see that style, so the preview has no data-mce-style.
+            // Then the serializer writes the style again at a read, and breaks a match. For this
+            // reason, the search also copies such a style into data-mce-style as it was written.
             var filtered = Object.create(null);
             var attribute_filter = function(nodes){
                 for(var i = 0; i < nodes.length; i++) attributes_put_back(nodes[i]);
             };
             var names_filtered = function(root){
                 each_element(root, "*", function(element){
+                    var style = element.getAttribute("style");
+                    if(style && style.indexOf("<!--mce:protected ") !== -1 && !element.hasAttribute("data-mce-style"))
+                        element.setAttribute("data-mce-style", style);
                     for(var a = 0; a < element.attributes.length; a++){
                         var attribute = element.attributes[a], name = attribute.name.toLowerCase();
                         if(filtered[name] || attribute.value.indexOf("<!--mce:protected ") === -1) continue;
