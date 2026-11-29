@@ -168,20 +168,6 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     expect(answer).to eq('<p><iframe src="&lt;% url %&gt;"></iframe></p>')
   end
 
-  # The media plugin gives the style of a media element to its preview element. The parser of
-  # TinyMCE does not see that style, and the serializer writes it again at a read.
-  it 'gives back a style attribute with a part of a media element as it was written' do
-    answer = through_the_text_editor(
-      '<p><iframe style="<% css %>" src="/x"></iframe></p>' \
-      '<p><video style="color: <% C %>"><source src="a.mp4"></video></p>'
-    )
-
-    expect(answer.delete("\n")).to eq(
-      '<p><iframe style="&lt;% css %&gt;" src="/x"></iframe></p>' \
-      '<p><video style="color: &lt;% C %&gt;" width="300" height="150"><source src="a.mp4" /></video></p>'
-    )
-  end
-
   # The media plugin keeps the content of a video as markup in an attribute of the preview element.
   # With media_filter_html true, the media plugin writes that markup again with its sanitizer.
   context 'with media_filter_html true' do
@@ -189,6 +175,21 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       set_up_text_editors(%w[filtered], <<~JS)
         cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], media_filter_html: true})
       JS
+    end
+
+    # The media plugin gives the style of a media element to its preview element. The parser of
+    # TinyMCE does not see that style, and the serializer writes it again at a read.
+    it 'gives back a style attribute with a part of a media element as it was written' do
+      answer = through_the_text_editor(
+        '<p><iframe style="<% css %>" src="/x"></iframe></p>' \
+        '<p><video style="color: <% C %>"><source src="a.mp4"></video></p>',
+        id: 'filtered'
+      )
+
+      expect(answer.delete("\n")).to eq(
+        '<p><iframe style="&lt;% css %&gt;" src="/x"></iframe></p>' \
+        '<p><video style="color: &lt;% C %&gt;" width="300" height="150"><source src="a.mp4" /></video></p>'
+      )
     end
 
     it 'gives back a part in an attribute value of the content of a video, encoded' do
@@ -244,9 +245,13 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
 
     # The media plugin keeps the content of a video escaped in an attribute of the preview element.
+    # With media_filter_html true, the media plugin writes that content again with its sanitizer.
     it 'gives back the part in the content of a video' do
+      set_up_text_editors(%w[filtered], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], media_filter_html: true})
+      JS
       part = '<% <!-- pagebreak --> %>'
-      answer = through_the_text_editor(%(<p><video><source src="#{part}">#{part}</video></p>))
+      answer = through_the_text_editor(%(<p><video><source src="#{part}">#{part}</video></p>), id: 'filtered')
 
       expect(answer).to eq(
         %(<p><video width="300" height="150"><source src="&lt;% &lt;!-- pagebreak --&gt; %&gt;" />#{part}</video></p>)
