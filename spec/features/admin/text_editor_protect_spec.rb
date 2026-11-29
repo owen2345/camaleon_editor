@@ -408,7 +408,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(answer.delete("\n")).to eq('<p>a<!-- note <% x %> --></p>')
     end
 
-    it 'gives back each comment with two parts as it was written' do
+    it 'gives back a comment with two parts and a comment that ends with "--!>" as they were written' do
       content = '<p>a</p><!-- <% x %> and <% y %> --><p>b</p><!-- <% z %> --!><p>c</p>'
 
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
