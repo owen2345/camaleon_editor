@@ -268,6 +268,28 @@ RSpec.describe 'scripts in the text editor', :js do
     end
   end
 
+  # A browser reads a carriage return and a line feed as one line feed. The editor still closes a
+  # comment that has such a line break in its text.
+  it 'reads a comment that nothing closes up to the end, also with a carriage return in its text' do
+    content = "<p>intro</p><!-- note\r\n#{script}<p>after</p>"
+
+    expect(through_the_text_editor(content)).to end_with('-->')
+    expect(script_types_in_the_text_editor).to be_empty
+  end
+
+  # TinyMCE can start a comment where a browser does not. A browser ends "<!-->" at once, and it ends
+  # a bogus comment such as "<? ... >" at its first ">". The script after it runs on the public page.
+  # There the editor adds no end of a comment, which would put the script into a comment.
+  it 'adds no end of a comment where the editor starts a comment that a browser does not' do
+    [
+      "<p>intro</p><!-->#{script}<!-- note",
+      "<p>intro</p><? <!-- ?>#{script}"
+    ].each do |content|
+      expect(through_the_text_editor(content)).not_to end_with('-->')
+      expect(script_types_in_the_text_editor).to eq(['mce-no/type'])
+    end
+  end
+
   # A comment that is closed stays as it was written, a script in it included.
   it 'gives back a comment that is closed as it was' do
     content = "<p>intro</p><!-- note #{script} --><p>after</p>"

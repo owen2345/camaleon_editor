@@ -1406,6 +1406,17 @@ jQuery(function(){
         // - The editor reads no comment in an attribute value or in the text of a script, for
         //   example. For this reason, the parser of the editor reads the content with the end added.
         //   The end stays only if the parser reads a comment last.
+        // - TinyMCE can start a comment where a browser does not. A browser ends "<!-->" at once,
+        //   and it ends a bogus comment such as "<? ... >" at its first ">". There the end can hide
+        //   markup that a browser reads, for example a script that runs. For this reason, a browser
+        //   also reads the content with the end added, in a document that runs no script and loads
+        //   nothing. The end stays only if the browser reads the same comment last. Limit: where the
+        //   two readings differ, the editor reads the "<!--" as text, as it did before this listener.
+        // - A browser reads a carriage return and a line feed as one line feed, and a NUL character
+        //   as U+FFFD. The comparison changes the comment text of TinyMCE in the same way.
+        // - TinyMCE adds a space before the text of a comment that starts with "[if", unless the
+        //   allow_conditional_comments setting is on. That setting is on for the parser here. A
+        //   space also comes before a text that starts with ">", which only "<!-->" gives.
         // - The protect setting writes its parts as comments after this listener. The parser reads
         //   the content with those comments, as the editor reads it later. Limit: a protected part
         //   after the "<!--" ends the comment for the editor, as it did before this listener.
@@ -1414,6 +1425,13 @@ jQuery(function(){
         //   gets no end. Limit: the editor then reads the separator as a page break and the "<!--"
         //   as text, as it did before this listener.
         var COMMENT_END = /--!?>/;
+        // The last node of a document in tree order is its deepest last child. A browser keeps the
+        // content of a template out of the tree, so the walk goes into that content.
+        var last_node = function(node){
+            for(var next = node; next; next = next.nodeName === "TEMPLATE" && next.content ? next.content.lastChild : next.lastChild) node = next;
+            return node;
+        };
+        var as_a_browser_reads = function(text){ return text.replace(/\r\n?/g, "\n").replace(/\0/g, "�"); };
         var comment_closed_at_the_end = function(editor){
             editor.on("BeforeSetContent", function(e){
                 if(e.format === "raw" || typeof e.content !== "string") return;
@@ -1425,12 +1443,15 @@ jQuery(function(){
                 if(start === -1) return;
                 var after = read.substr(start + 4);
                 if(/^-?>/.test(after) || COMMENT_END.test(after + ">")) return;
-                var last = null, settings = {validate: editor.settings.validate};
+                var closed = read + " -->", last = null, text = null;
+                var settings = {validate: editor.settings.validate, allow_conditional_comments: true};
                 tinymce.each("comment cdata text start end pi doctype".split(" "), function(kind){
-                    settings[kind] = function(){ last = kind; };
+                    settings[kind] = function(value){ last = kind; text = value; };
                 });
-                new tinymce.html.SaxParser(settings, editor.schema).parse(read + " -->");
-                if(last === "comment") e.content += "-->";
+                new tinymce.html.SaxParser(settings, editor.schema).parse(closed);
+                if(last !== "comment") return;
+                var node = last_node(new DOMParser().parseFromString(closed, "text/html"));
+                if(node.nodeType === 8 && node.data === as_a_browser_reads(text)) e.content += "-->";
             });
         }
 
