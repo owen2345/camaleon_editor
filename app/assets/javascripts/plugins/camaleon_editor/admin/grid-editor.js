@@ -1476,6 +1476,16 @@ jQuery(function(){
                     if(with_guards !== markup) element.innerHTML = with_guards;
                 });
             };
+            // The filters for the text of the special elements. TinyMCE reads the content of a special
+            // element as one text. Each filter removes the guards first.
+            var raw_text_names = Object.create(null);
+            var texts_put_back = function(nodes, put){
+                for(var i = 0; i < nodes.length; i++){
+                    for(var child = nodes[i].firstChild; child; child = child.next){
+                        if(child.type === 3) child.value = put(child.value.split(guard).join(""), nodes[i].name);
+                    }
+                }
+            };
             // The editor gets this listener before it loads its plugins. Thus the listener runs before
             // the PreInit listeners of the plugins.
             editor.on("PreInit", function(){
@@ -1500,14 +1510,12 @@ jQuery(function(){
                         }
                     });
                 }
-                var names = Object.keys(editor.schema.getSpecialElements()).join(",");
-                editor.serializer.addNodeFilter(names, function(nodes){
-                    for(var i = 0; i < nodes.length; i++){
-                        var form = nodes[i].name === "textarea" || nodes[i].name === "title" ? PROTECTED_EITHER : PROTECTED;
-                        for(var child = nodes[i].firstChild; child; child = child.next){
-                            if(child.type === 3) child.value = put_back(child.value.split(guard).join(""), form);
-                        }
-                    }
+                var names = Object.keys(editor.schema.getSpecialElements());
+                for(var n = 0; n < names.length; n++) raw_text_names[names[n]] = true;
+                editor.serializer.addNodeFilter(names.join(","), function(nodes){
+                    texts_put_back(nodes, function(text, name){
+                        return put_back(text, name === "textarea" || name === "title" ? PROTECTED_EITHER : PROTECTED);
+                    });
                 });
                 // The media plugin shows an iframe, a video, an audio or an object as a preview
                 // element. Its filter for the data-mce-object attribute makes the element again from
@@ -1579,8 +1587,32 @@ jQuery(function(){
                     }
                 });
             };
+            // A plugin can add a special element at its PreInit, after the filter above. The media
+            // plugin adds video, audio and object. A browser reads their content as markup, so the
+            // comment of a match in text is a comment there. In an attribute value, the comment has
+            // "&lt;" and "&gt;". Such content stays in the document only where the media plugin
+            // shows no preview, for example in a data-ephox-embed-iri element. After each write with
+            // a match, the search adds a filter for each special element that has none. It puts
+            // back a match in text as written, and a match in an attribute value encoded.
+            var markup_filter = function(nodes){
+                texts_put_back(nodes, function(text){
+                    return text.replace(PROTECTED_EITHER, function(comment, part, encoded_part){
+                        return part === undefined ? encoded(unescape(encoded_part)) : unescape(part);
+                    });
+                });
+            };
+            var special_names_filtered = function(){
+                var names = Object.keys(editor.schema.getSpecialElements());
+                for(var n = 0; n < names.length; n++){
+                    if(raw_text_names[names[n]]) continue;
+                    raw_text_names[names[n]] = true;
+                    editor.serializer.addNodeFilter(names[n], markup_filter);
+                }
+            };
             editor.on("SetContent", function(e){
-                if(typeof e.content !== "string" || part_written.test(e.content)) names_filtered(editor.getBody());
+                if(typeof e.content === "string" && !part_written.test(e.content)) return;
+                special_names_filtered();
+                names_filtered(editor.getBody());
             });
             editor.on("PreProcess", function(e){ guards_added(e.node); });
             // The filter for data-mce-object leaves each match in the text of media content as a

@@ -192,6 +192,17 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     expect(answer).to eq('<p><iframe src="/x" width="&lt;% w %&gt;" height="&lt;% h %&gt;"></iframe></p>')
   end
 
+  # The media plugin shows no preview for a media element in a data-ephox-embed-iri element. There a
+  # browser reads the content of the media element as markup.
+  it 'gives back a part in the content of a video that the media plugin does not show' do
+    answer = through_the_text_editor(
+      %(<div data-ephox-embed-iri="/x"><video><% x %><source src="<% url %>"></video></div>)
+    )
+
+    expect(answer.delete("\n"))
+      .to eq('<div data-ephox-embed-iri="/x"><video><% x %><source src="&lt;% url %&gt;"></video></div>')
+  end
+
   # The media plugin keeps the content of a video as markup in an attribute of the preview element.
   # With media_filter_html true, the media plugin writes that markup again with its sanitizer.
   context 'with media_filter_html true' do
