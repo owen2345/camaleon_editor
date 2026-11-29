@@ -1417,6 +1417,9 @@ jQuery(function(){
         // as it encodes all attribute values. Thus a quote or a "<" in the match cannot end the value
         // or add markup.
         var PROTECTED = /<!--mce:protected ([\w@*+\-.\/%]*)-->/g;
+        // protected_comments_kept writes each character of a comment that it keeps as a "%" code.
+        // escape() keeps "-", so the part of a match never starts with these codes.
+        var KEPT_COMMENT = "%3C%21%2D%2D";
         // A browser writes the text of a text area or a title with "&lt;" and "&gt;", also the start
         // and the end of the comment.
         var PROTECTED_ENCODED = /&lt;!--mce:protected ([\w@*+\-.\/%]*)--&gt;/g;
@@ -1530,7 +1533,9 @@ jQuery(function(){
                 // In text, the match stays a comment with the guard in its name. After the read,
                 // PostProcess puts back the match as it was written. A read with no_events or in the
                 // tree format gives no PostProcess. There the match goes back now, encoded while
-                // media_filter_html is true, else as it was written.
+                // media_filter_html is true, else as it was written. A comment that
+                // protected_comments_kept keeps goes back as it was written, because the sanitizer
+                // keeps each comment as it is.
                 // With media_filter_html false, the markup is the content as it was written. There
                 // the comment in an attribute value has no "&lt;" and "&gt;", so the match goes back
                 // as it was written, as in text.
@@ -1543,7 +1548,8 @@ jQuery(function(){
                     var filter_on = editor.getParam("media_filter_html", true);
                     var in_text = function(comment, part){
                         if(later) return "<!--" + guard + part + "-->";
-                        return filter_on ? encoded(unescape(part)) : unescape(part);
+                        var text = unescape(part);
+                        return filter_on && part.indexOf(KEPT_COMMENT) !== 0 ? encoded(text) : text;
                     };
                     for(var i = 0; i < nodes.length; i++){
                         attributes_put_back(nodes[i]);
@@ -1653,6 +1659,9 @@ jQuery(function(){
         // as a marker in a copy of the content. A marker has only letters, so it cannot end a
         // comment. The parser then reads the copy. A comment in an attribute value or in raw text is
         // no comment for the parser, and the listener does not change it.
+        // The media plugin makes the content of a video, an audio and an object raw text for the
+        // editor. A browser reads a comment there. For this reason, the parser of the listener gets a
+        // schema without the changes of the plugins.
         // The listener runs before page_break_separators_kept. Thus a page break separator in such a
         // comment is part of the protected part, and comes back as it was written.
         // TinyMCE writes the matches after the listener, also in the protected part. escape() keeps
@@ -1696,6 +1705,8 @@ jQuery(function(){
                 walk(new DOMParser().parseFromString(content, "text/html"));
                 return texts;
             };
+            // The listener makes the schema at its first run, when the settings are final.
+            var schema = null;
             var prefix = "mceprotectedcomment" + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "q";
             var markers = new RegExp(prefix + "([a-j]+)z", "g");
             var marker = function(n){
@@ -1718,7 +1729,7 @@ jQuery(function(){
                 new tinymce.html.SaxParser({
                     validate: editor.settings.validate, allow_conditional_comments: true,
                     comment: function(text){ if(text.indexOf(prefix) !== -1) comments.push(text); }
-                }, editor.schema).parse(copy);
+                }, schema = schema || new tinymce.html.Schema(editor.settings)).parse(copy);
                 if(!comments.length) return;
                 var in_browser = browser_comments(e.content), content = "", at = 0;
                 for(var i = 0; i < comments.length; i++){

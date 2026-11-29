@@ -276,6 +276,26 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
       expect(answer).to eq(%(<p><video width="300" height="150">&lt;% x = "&lt;b onclick='y'&gt;" %&gt;</video></p>))
     end
+
+    # The media plugin makes the content of a video raw text for the editor. A browser reads a
+    # comment there, and the end of a part ends that comment.
+    it 'gives back a comment with a part in the content of a video as it was written' do
+      answer = through_the_text_editor('<p><video><source src="a.mp4"><!-- n <% x %> --></video></p>', id: 'filtered')
+
+      expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4" /><!-- n <% x %> --></video></p>')
+    end
+
+    it 'gives back a comment with a part in the content of a video as it was written at a read with no_events' do
+      answer = page.evaluate_script(<<~JS)
+        (function(){
+          var editor = tinymce.get('filtered');
+          editor.setContent('<p><video><source src="a.mp4"><!-- n <% x %> --></video></p>');
+          return editor.getContent({no_events: true});
+        })()
+      JS
+
+      expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4" /><!-- n <% x %> --></video></p>')
+    end
   end
 
   # With media_filter_html false, the media plugin gives back the content of a video as it is.
@@ -286,6 +306,15 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     answer = through_the_text_editor(%(<p><video><source src="a.mp4"><% x %></video></p>), id: 'unfiltered')
 
     expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4"><% x %></video></p>')
+  end
+
+  it 'gives back a comment with a part in the content of a video as it was written with media_filter_html false' do
+    set_up_text_editors(%w[unfiltered], <<~JS)
+      cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], media_filter_html: false})
+    JS
+    answer = through_the_text_editor('<p><video><source src="a.mp4"><!-- n <% x %> --></video></p>', id: 'unfiltered')
+
+    expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4"><!-- n <% x %> --></video></p>')
   end
 
   # The page break plugin replaces each separator before the editor reads content. The plugin keeps
