@@ -87,7 +87,8 @@ source view.
 - A text editor ends a script at the same closing tag as a browser.
 - A text editor reads a comment that nothing closes up to the end of the content, as a browser
   does. The markup after the start of the comment, a script included, stays in the comment. The
-  editor returns the comment with its end added.
+  editor returns the comment with its end added. Limit: a part that the `protect` setting keeps
+  ends such a comment for the editor. The markup after that part stays markup, a script included.
 - TinyMCE 4.7.4 or later is necessary. The gem requires it from `tinymce-rails`.
 
 ### Parts that the protect setting keeps
