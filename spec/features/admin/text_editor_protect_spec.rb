@@ -391,6 +391,25 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
+    # An undo gives the markup of the editor to the listeners again, with the protected part of the
+    # comment.
+    it 'gives back the comment as it was written after an undo' do
+      answer = page.evaluate_script(<<~JS)
+        (function(){
+          var editor = tinymce.get('protected');
+          editor.setContent('<p>a</p><!-- note <% x %> --><p>b</p>');
+          editor.undoManager.clear();
+          editor.undoManager.add();
+          editor.getBody().lastChild.textContent = 'c';
+          editor.undoManager.add();
+          editor.undoManager.undo();
+          return editor.getContent();
+        })()
+      JS
+
+      expect(answer.delete("\n")).to eq('<p>a</p><!-- note <% x %> --><p>b</p>')
+    end
+
     # insertContent gives the content to the listeners with the selection flag. TinyMCE adds the caret
     # after the content before its parser reads it.
     it 'gives back a comment that insertContent adds as it was written' do
