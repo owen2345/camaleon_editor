@@ -252,6 +252,77 @@ RSpec.describe 'scripts in the text editor', :js do
     expect(script_types_in_the_text_editor).to eq(['mce-no/type'])
   end
 
+  # For a browser, a comment that nothing closes contains all the markup after it. A script there
+  # never runs on the public page. TinyMCE read the start of such a comment as text, and the script
+  # then came back as a script that runs. The plugin closes the comment at the end of the content, as
+  # a browser does. The markup after the start of the comment then stays in the comment.
+  it 'reads a comment that nothing closes up to the end of the content, as a browser does' do
+    [
+      "<p>intro</p><!-- note #{script}<p>after</p>",
+      "<p>intro</p><script>var end = '-->';</script><!-- note #{script}<p>after</p>",
+      "<p>intro</p><!-- first <!-- second #{script}<p>after</p>"
+    ].each do |content|
+      expect(through_the_text_editor(content).delete("\n")).to eq("#{content}-->")
+      expect(script_types_in_the_text_editor).to eq(content.include?('var end') ? ['mce-no/type'] : [])
+      within_frame(find('.mce-edit-area iframe')) { expect(page).to have_no_css('p', text: 'after') }
+    end
+  end
+
+  # A browser reads a carriage return and a line feed as one line feed. The editor still closes a
+  # comment that has such a line break in its text.
+  it 'reads a comment that nothing closes up to the end, also with a carriage return in its text' do
+    content = "<p>intro</p><!-- note\r\n#{script}<p>after</p>"
+
+    expect(through_the_text_editor(content)).to end_with('-->')
+    expect(script_types_in_the_text_editor).to be_empty
+  end
+
+  # TinyMCE can start a comment where a browser does not. A browser ends "<!-->" at once, and it ends
+  # a bogus comment such as "<? ... >" at its first ">". The script after it runs on the public page.
+  # There the editor adds no end of a comment, which would put the script into a comment.
+  it 'adds no end of a comment where the editor starts a comment that a browser does not' do
+    [
+      "<p>intro</p><!-->#{script}<!-- note",
+      "<p>intro</p><? <!-- ?>#{script}"
+    ].each do |content|
+      expect(through_the_text_editor(content)).not_to end_with('-->')
+      expect(script_types_in_the_text_editor).to eq(['mce-no/type'])
+    end
+  end
+
+  # A comment that is closed stays as it was written, a script in it included.
+  it 'gives back a comment that is closed as it was' do
+    content = "<p>intro</p><!-- note #{script} --><p>after</p>"
+
+    expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    expect(script_types_in_the_text_editor).to be_empty
+  end
+
+  # The editor reads no comment in an attribute value or in the text of a script. There a "<!--"
+  # that nothing closes starts no comment, and the content gets no end of a comment. (The editor
+  # writes the "<" of an attribute value as "&lt;".)
+  it 'adds no end of a comment to a "<!--" that the editor reads as no comment' do
+    {
+      '<p title="<!-- note">intro</p>' => '<p title="&lt;!-- note">intro</p>',
+      "<p>intro</p><script>var start = '<!--';</script>" => "<p>intro</p><script>var start = '<!--';</script>"
+    }.each do |content, returned|
+      expect(through_the_text_editor(content).delete("\n")).to eq(returned)
+    end
+  end
+
+  # The protect setting writes each of its parts as a comment, after the plugin examines the content.
+  # A "<!--" in such a part starts no comment, and the content gets no end of a comment.
+  it 'adds no end of a comment to a "<!--" in a part that the protect setting keeps' do
+    set_up_text_editors(%w[protected_start], <<~JS)
+      cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g]})
+    JS
+    content = "<p>intro</p><% start = '<!--' %>"
+
+    answer = through_the_text_editor(content, editor: "tinymce.get('protected_start')")
+
+    expect(answer.delete("\n")).to eq(content)
+  end
+
   # The page break plugin of the editor works on the content as a string. It replaces each page break
   # separator with the markup of its placeholder image. It also replaces a separator in the text of a
   # script or a text area, and in an attribute value. The grid editor plugin hides each separator from
