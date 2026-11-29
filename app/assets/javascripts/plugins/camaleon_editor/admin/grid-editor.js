@@ -1535,6 +1535,9 @@ jQuery(function(){
                     };
                     for(var i = 0; i < nodes.length; i++){
                         attributes_put_back(nodes[i]);
+                        // The live preview of an iframe holds the iframe. The media plugin takes the
+                        // width and the height from that iframe.
+                        if(nodes[i].firstChild && nodes[i].firstChild.type === 1) attributes_put_back(nodes[i].firstChild);
                         var html = nodes[i].attr("data-mce-html");
                         if(!html || html.indexOf("mce%3Aprotected") === -1) continue;
                         html = put_back(unescape(html).replace(PROTECTED, in_text), PROTECTED_ENCODED, encoded);

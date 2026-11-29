@@ -184,6 +184,14 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     expect(answer).to eq('<p><iframe src="&lt;% url %&gt;"></iframe></p>')
   end
 
+  # The live preview of an iframe holds the iframe, and the media plugin takes the width and the
+  # height from it.
+  it 'gives back a part in the width and the height of an iframe that the media plugin shows' do
+    answer = through_the_text_editor(%(<p><iframe width="<% w %>" height="<% h %>" src="/x"></iframe></p>))
+
+    expect(answer).to eq('<p><iframe src="/x" width="&lt;% w %&gt;" height="&lt;% h %&gt;"></iframe></p>')
+  end
+
   # The media plugin keeps the content of a video as markup in an attribute of the preview element.
   # With media_filter_html true, the media plugin writes that markup again with its sanitizer.
   context 'with media_filter_html true' do
