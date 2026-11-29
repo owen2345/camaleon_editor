@@ -25,8 +25,8 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     JS
   end
 
-  # The value of the attribute `name` of the first element that `selector` finds when a browser
-  # reads `markup`, and the number of elements that the browser finds in it.
+  # A browser reads `markup`. The helper returns the value of the attribute `name` of the first element
+  # that `selector` finds, and the number of elements in the markup.
   def as_a_browser_reads(markup, selector, name)
     page.evaluate_script(<<~JS, markup, selector, name)
       (function(markup, selector, name){
@@ -42,9 +42,9 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     expect(through_the_text_editor(content)).to eq(content)
   end
 
-  # With element_format xhtml, the serializer of TinyMCE removes a "<!--" at the start and a "-->" at
-  # the end of the text of a script or a style. Then it puts the text in a CDATA section or in a
-  # comment.
+  # With element_format xhtml, the serializer of TinyMCE changes the text of a script or a style. It
+  # removes a "<!--" at the start and a "-->" at the end of the text. Then it puts the text in a CDATA
+  # section or in a comment.
   context 'with element_format xhtml' do
     before do
       set_up_text_editors(%w[xhtml], <<~JS)

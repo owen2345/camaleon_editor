@@ -1454,13 +1454,14 @@ jQuery(function(){
                     for(var i = 0; i < elements.length; i++) visit(elements[i]);
                 }
             };
-            // With element_format xhtml, a filter of the serializer removes a "<!--" at the start
-            // and a "-->" at the end of the text of a script or a style. Then it puts the text in a
-            // CDATA section or in a comment. That filter runs before the filters of the plugin, and
-            // it can remove the start or the end of a comment of the protect setting. For this
-            // reason, before each read, a guard goes before a comment at the start of the text (and
-            // before a "//" in front of it) and after a comment at the end, in the copy of the
-            // document for the read. The filter for raw text then removes each guard.
+            // With element_format xhtml, a filter of the serializer changes the text of a script or a
+            // style. It removes a "<!--" at the start and a "-->" at the end of the text. Then it puts
+            // the text in a CDATA section or in a comment. That filter runs before the filters of the
+            // plugin, and it can remove the start or the end of a comment of the protect setting.
+            // For this reason, before each read, guards go into the copy of the document for the
+            // read. A guard goes before a comment at the start of the text, and before a "//" in
+            // front of it. A guard also goes after a comment at the end. The filter for raw text then
+            // removes each guard.
             // In an svg element, a browser reads the comment in a style or a script as a comment
             // node, not as text. For this reason, the guards go into the markup of the element.
             // Limit: a read with no_events gives no PreProcess, and thus gets no guards.
@@ -1519,8 +1520,8 @@ jQuery(function(){
                 });
                 // The media plugin shows an iframe, a video, an audio or an object as a preview
                 // element. Its filter for the data-mce-object attribute makes the element again from
-                // the attributes of the preview and from its data-mce-html attribute: the escaped
-                // markup of the content. This filter runs first, because it is added first.
+                // the attributes of the preview. The data-mce-html attribute of the preview gives the
+                // content: its markup, escaped. This filter runs first, because it is added first.
                 // With media_filter_html true, the media plugin writes that markup again with its
                 // sanitizer, when it gets the content and at each read. The sanitizer encodes the
                 // text and the attribute values. It removes some tags and attributes, also in a match,
