@@ -1655,8 +1655,8 @@ jQuery(function(){
         // then shows as text, and the match comes back escaped.
         // For this reason, the listener writes each comment with a match as one protected part,
         // before TinyMCE writes the matches. TinyMCE gives back that part as it was written.
-        // To find the comments as the parser of the editor reads them, the listener writes each match
-        // as a marker in a copy of the content. A marker has only letters, so it cannot end a
+        // The listener finds the comments as the parser of the editor reads them. For this, it writes
+        // each match as a marker in a copy of the content. A marker has only letters, so it cannot end a
         // comment. The parser then reads the copy. A comment in an attribute value or in raw text is
         // no comment for the parser, and the listener does not change it.
         // The media plugin makes the content of a video, an audio and an object raw text for the
@@ -1667,7 +1667,7 @@ jQuery(function(){
         // TinyMCE writes the matches after the listener, also in the protected part. escape() keeps
         // letters, digits and "@*_+-./", and a pattern can match them. For this reason, the protected
         // part writes each character as a "%" code. When a pattern still matches in the protected
-        // part, the comment stays as it was written, and the matches in it come back as before.
+        // part, the comment stays as before this listener, and the matches in it come back as before.
         // A browser can end a comment at another place than the parser of the editor. It ends "<!-->"
         // and "<!--->" at once, and it ends a comment at a "-->" in a match. The protected part then
         // gives back markup that the editor shows as a comment, and the page shows it or runs it.
