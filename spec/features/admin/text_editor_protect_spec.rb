@@ -158,10 +158,38 @@ RSpec.describe 'parts that the protect setting keeps', :js do
   end
 
   # The media plugin keeps the content of a video as markup in an attribute of the preview element.
-  it 'gives back a part in the content of a video that the media plugin shows, encoded' do
-    answer = through_the_text_editor(%(<p><video><source src="<% url %>"></video></p>))
+  # With media_filter_html true, the media plugin writes that markup again with its sanitizer.
+  context 'with media_filter_html true' do
+    before do
+      set_up_text_editors(%w[filtered], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], media_filter_html: true})
+      JS
+    end
 
-    expect(answer).to eq('<p><video width="300" height="150"><source src="&lt;% url %&gt;" /></video></p>')
+    it 'gives back a part in an attribute value of the content of a video, encoded' do
+      answer = through_the_text_editor(%(<p><video><source src="<% url %>"></video></p>), id: 'filtered')
+
+      expect(answer).to eq('<p><video width="300" height="150"><source src="&lt;% url %&gt;" /></video></p>')
+    end
+
+    it 'gives back a part in the text of the content of a video as it was written' do
+      answer = through_the_text_editor(%(<p><video><% x = "<b onclick='y'>" %></video></p>), id: 'filtered')
+
+      expect(answer).to eq(%(<p><video width="300" height="150"><% x = "<b onclick='y'>" %></video></p>))
+    end
+
+    # A read with no_events gives no PostProcess event.
+    it 'gives back a part in the text of the content of a video encoded at a read with no_events' do
+      answer = page.evaluate_script(<<~JS)
+        (function(){
+          var editor = tinymce.get('filtered');
+          editor.setContent('<p><video><% x = "<b onclick=\\'y\\'>" %></video></p>');
+          return editor.getContent({no_events: true});
+        })()
+      JS
+
+      expect(answer).to eq(%(<p><video width="300" height="150">&lt;% x = "&lt;b onclick='y'&gt;" %&gt;</video></p>))
+    end
   end
 
   # With media_filter_html false, the media plugin gives back the content of a video as it is.

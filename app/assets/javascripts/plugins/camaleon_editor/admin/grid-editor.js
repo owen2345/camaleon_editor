@@ -1506,18 +1506,28 @@ jQuery(function(){
                 // The media plugin shows an iframe, a video, an audio or an object as a preview
                 // element. Its filter for the data-mce-object attribute makes the element again from
                 // the attributes of the preview and from its data-mce-html attribute: the escaped
-                // markup of the content. This filter runs first, because it is added first. In that
-                // markup, a match in text is a comment, and the match goes back as it was written.
-                // With media_filter_html (the default), the media plugin writes the markup again
-                // when it gets the content: it encodes the text and the attribute values. There an
-                // attribute value holds the comment with "&lt;" and "&gt;". The match goes back
-                // encoded there, so that a quote in the match cannot end the value.
-                editor.serializer.addAttributeFilter("data-mce-object", function(nodes){
+                // markup of the content. This filter runs first, because it is added first.
+                // With media_filter_html true, the media plugin writes that markup again with its
+                // sanitizer, when it gets the content and at each read. The sanitizer encodes the
+                // text and the attribute values. It removes some tags and attributes, also in a match,
+                // but it keeps each comment as it is. In an attribute value, the comment has "&lt;"
+                // and "&gt;". The match goes back encoded there, so that a quote cannot end the value.
+                // In text, the match stays a comment with the guard in its name. After the read,
+                // PostProcess puts back the match as it was written. A read with no_events or in the
+                // tree format gives no PostProcess. There the match goes back now, encoded while
+                // media_filter_html is true, else as it was written.
+                editor.serializer.addAttributeFilter("data-mce-object", function(nodes, name, args){
+                    var later = !args.no_events && args.format !== "tree";
+                    var filter_on = editor.getParam("media_filter_html", true);
+                    var in_text = function(comment, part){
+                        if(later) return "<!--" + guard + part + "-->";
+                        return filter_on ? encoded(unescape(part)) : unescape(part);
+                    };
                     for(var i = 0; i < nodes.length; i++){
                         attributes_put_back(nodes[i]);
                         var html = nodes[i].attr("data-mce-html");
                         if(!html || html.indexOf("mce%3Aprotected") === -1) continue;
-                        html = put_back(put_back(unescape(html), PROTECTED), PROTECTED_ENCODED, encoded);
+                        html = put_back(unescape(html).replace(PROTECTED, in_text), PROTECTED_ENCODED, encoded);
                         nodes[i].attr("data-mce-html", escape(html));
                     }
                 });
@@ -1546,6 +1556,12 @@ jQuery(function(){
             };
             editor.on("SetContent", function(){ names_filtered(editor.getBody()); });
             editor.on("PreProcess", function(e){ guards_added(e.node); });
+            // The filter for data-mce-object leaves each match in the text of media content as a
+            // comment with the guard in its name. Only that filter writes such a comment.
+            var media_part = new RegExp("<!--" + guard + "([\\w@*+\\-.\\/%]*)-->", "g");
+            editor.on("PostProcess", function(e){
+                if(typeof e.content === "string" && e.content.indexOf(guard) !== -1) e.content = put_back(e.content, media_part);
+            });
         }
 
         // The page break separator is the pagebreak_separator setting ("<!-- pagebreak -->" by
