@@ -352,6 +352,15 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(answer).to eq('<p title="&lt;!-- &lt;% x %&gt; --&gt;">a</p>')
     end
 
+    # escape() keeps letters, digits and "@*_+-./". TinyMCE writes the matches after the plugin, and
+    # a pattern with only such characters can then match in the escaped comment.
+    it 'gives back a comment with a part that has only the characters that escape() keeps as it was written' do
+      set_up_text_editors(%w[letters], 'cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+@@/g]})')
+      content = '<p>a</p><!-- note @@name@@ --><p>b</p>'
+
+      expect(through_the_text_editor(content, id: 'letters').delete("\n")).to eq(content)
+    end
+
     it 'gives back a comment with a part in an editor without the protect setting as it was written' do
       set_up_text_editors(%w[unprotected], 'cama_get_tinymce_settings({selector: selector})')
       content = '<p>a</p><!-- note <% x %> --><p>b</p>'

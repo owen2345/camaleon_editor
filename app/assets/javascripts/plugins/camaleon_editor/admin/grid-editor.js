@@ -1655,11 +1655,27 @@ jQuery(function(){
         // no comment for the parser, and stays as it was written.
         // The listener runs before page_break_separators_kept. Thus a page break separator in such a
         // comment is part of the protected part, and comes back as it was written.
+        // TinyMCE writes the matches after the listener, also in the protected part. escape() keeps
+        // letters, digits and "@*_+-./", and a pattern can match them. For this reason, the protected
+        // part writes each character as a "%" code. When a pattern still matches in the protected
+        // part, the comment stays as it was written, and the matches in it come back as before.
         // Limit: a comment that nothing closes is no comment for the parser. There the first match
         // still ends the comment, as before this listener, and comes back escaped.
         var protected_comments_kept = function(editor){
             var patterns = editor.settings.protect;
             if(!patterns) return;
+            // unescape() reads "%" and two hex digits, or "%u" and four hex digits.
+            var encoded = function(text){
+                return text.replace(/[\s\S]/g, function(character){
+                    var code = character.charCodeAt(0).toString(16).toUpperCase();
+                    return code.length > 2 ? "%u" + ("000" + code).slice(-4) : "%" + ("0" + code).slice(-2);
+                });
+            };
+            var matched_in = function(text){
+                var found = false;
+                tinymce.each(patterns, function(pattern){ if(text.search(pattern) !== -1) found = true; });
+                return found;
+            };
             var prefix = "mceprotectedcomment" + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "q";
             var markers = new RegExp(prefix + "([a-j]+)z", "g");
             var marker = function(n){
@@ -1694,7 +1710,9 @@ jQuery(function(){
                     // The parser reads the copy with a ">" added at the end.
                     var end = start + 4 + text.length;
                     end += copy.substr(end).match(/^--!?>?/)[0].length;
-                    content += copy.slice(at, start) + "<!--mce:protected " + escape(as_written(copy.slice(start, end))) + "-->";
+                    var kept = "<!--mce:protected " + encoded(as_written(copy.slice(start, end))) + "-->";
+                    if(matched_in(kept)) continue;
+                    content += copy.slice(at, start) + kept;
                     at = end;
                 }
                 e.content = as_written(content + copy.slice(at));
