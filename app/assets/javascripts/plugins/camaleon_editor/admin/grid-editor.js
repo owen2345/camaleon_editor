@@ -1652,7 +1652,7 @@ jQuery(function(){
         // To find the comments as the parser of the editor reads them, the listener writes each match
         // as a marker in a copy of the content. A marker has only letters, so it cannot end a
         // comment. The parser then reads the copy. A comment in an attribute value or in raw text is
-        // no comment for the parser, and stays as it was written.
+        // no comment for the parser, and the listener does not change it.
         // The listener runs before page_break_separators_kept. Thus a page break separator in such a
         // comment is part of the protected part, and comes back as it was written.
         // TinyMCE writes the matches after the listener, also in the protected part. escape() keeps

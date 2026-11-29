@@ -99,7 +99,7 @@ page that loads the grid editor, a match also comes back in these places:
   match cannot end the value.
 - In the content of a media element that the editor shows as a preview, as it was written. With
   `media_filter_html: true`, a match in an attribute value there comes back encoded.
-- In a comment, as it was written. The whole comment comes back as it was written.
+- In a comment, as it was written, with the whole comment.
 
 Limits:
 
