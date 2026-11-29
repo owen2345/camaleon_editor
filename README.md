@@ -104,6 +104,9 @@ page that loads the grid editor, a match also comes back in these places:
 Limits:
 
 - In a comment that nothing closes, the first match ends the comment, and comes back escaped.
+- A browser ends `<!-->` and `<!--->` at once, and it ends a comment at a `-->` in a match. A
+  comment where a browser and the editor find different ends comes back as before this fix. There
+  the first match can end the comment, and come back escaped.
 - A style change in the editor, for example an alignment, loses a match in that style attribute.
 - With `media_filter_html: true`, the media plugin writes each style attribute of media content
   again. A match that is a whole declaration then comes back as the escaped comment, and a match

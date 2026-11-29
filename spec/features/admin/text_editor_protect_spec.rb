@@ -322,6 +322,40 @@ RSpec.describe 'parts that the protect setting keeps', :js do
   # TinyMCE writes a part as a comment. In a comment, the end of that comment ends the comment
   # around it, and the rest of that comment shows as text.
   context 'with a part in a comment' do
+    # The text editor gets the markup. The helper returns the text and the number of scripts that the
+    # editor shows, and the same for the content that it gives back, as a browser reads it. The editor
+    # shows no part, so the text of the content has no part.
+    def as_the_editor_and_a_browser_read(markup)
+      page.evaluate_script(<<~JS, markup)
+        (function(markup){
+          var editor = tinymce.get('protected');
+          editor.setContent(markup);
+          var read = function(root){
+            var text = root.textContent.replace(/<%[\\s\\S]*?%>/g, '').replace(/[\\s\\u200B]/g, '');
+            return [text, root.querySelectorAll('script').length];
+          };
+          var content = new DOMParser().parseFromString(editor.getContent(), 'text/html').body;
+          return [read(editor.getBody()), read(content)];
+        })(arguments[0])
+      JS
+    end
+
+    # A browser ends "<!-->" and "<!--->" at once, and "<? <!-- ?>" at its first ">". The parser of
+    # the editor reads a comment from the "<!--" to the next "-->". In a match, the parser of the
+    # editor does not see a "-->".
+    [
+      '<p>a</p><!--><script>y()</script><p><% x %></p><!-- c --><p>b</p>',
+      '<p>a</p><!---><script>y()</script><p><% x %></p><!-- c --><p>b</p>',
+      '<p>a</p><? <!-- ?><script>y()</script><p><% x %></p><!-- c --><p>b</p>',
+      '<p>a</p><!-- <% x --> %><script>y()</script><p>c</p> --><p>b</p>'
+    ].each do |content|
+      it "gives back #{content} with the text and the scripts that the editor shows" do
+        editor, browser = as_the_editor_and_a_browser_read(content)
+
+        expect(browser).to eq(editor)
+      end
+    end
+
     it 'gives back the comment as it was written' do
       content = '<p>a</p><!-- note <% x %> --><p>b</p>'
 

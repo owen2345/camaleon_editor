@@ -1659,6 +1659,12 @@ jQuery(function(){
         // letters, digits and "@*_+-./", and a pattern can match them. For this reason, the protected
         // part writes each character as a "%" code. When a pattern still matches in the protected
         // part, the comment stays as it was written, and the matches in it come back as before.
+        // A browser can end a comment at another place than the parser of the editor: it ends "<!-->"
+        // and "<!--->" at once, and it ends a comment at a "-->" in a match. The protected part then
+        // gives back markup that the editor shows as a comment, and the page shows it or runs it.
+        // For this reason, the listener keeps a comment only when DOMParser also reads the content
+        // with a comment of the same text. Otherwise the comment stays as before this listener.
+        // DOMParser runs no script and loads nothing.
         // Limit: a comment that nothing closes is no comment for the parser. There the first match
         // still ends the comment, as before this listener, and comes back escaped.
         var protected_comments_kept = function(editor){
@@ -1675,6 +1681,20 @@ jQuery(function(){
                 var found = false;
                 tinymce.each(patterns, function(pattern){ if(text.search(pattern) !== -1) found = true; });
                 return found;
+            };
+            // The number of comments of each text, as a browser reads the content. The content of a
+            // template element is not in the tree of the document, so the walk goes through it too.
+            var browser_comments = function(content){
+                var texts = Object.create(null);
+                var walk = function(node){
+                    for(var child = node.firstChild; child; child = child.nextSibling){
+                        if(child.nodeType === 8) texts[child.data] = (texts[child.data] || 0) + 1;
+                        if(child.nodeName === "TEMPLATE" && child.content) walk(child.content);
+                        walk(child);
+                    }
+                };
+                walk(new DOMParser().parseFromString(content, "text/html"));
+                return texts;
             };
             var prefix = "mceprotectedcomment" + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "q";
             var markers = new RegExp(prefix + "([a-j]+)z", "g");
@@ -1700,18 +1720,21 @@ jQuery(function(){
                     comment: function(text){ if(text.indexOf(prefix) !== -1) comments.push(text); }
                 }, editor.schema).parse(copy);
                 if(!comments.length) return;
-                var content = "", at = 0;
+                var in_browser = browser_comments(e.content), content = "", at = 0;
                 for(var i = 0; i < comments.length; i++){
+                    var text = comments[i];
+                    if(!in_browser[as_written(text)]) continue;
                     // The marker is in the copy only one time, so the search finds the comment.
-                    // The parser adds a space before a comment text that starts with ">".
-                    var text = comments[i], start = copy.indexOf("<!--" + text, at);
-                    if(start === -1 && text.charAt(0) === " ") start = copy.indexOf("<!--" + (text = text.substr(1)), at);
+                    // The parser adds a space before a comment text that starts with ">". A browser
+                    // ends such a comment ("<!-->") at once, and the search finds no comment.
+                    var start = copy.indexOf("<!--" + text, at);
                     if(start === -1) continue;
                     // The parser reads the copy with a ">" added at the end.
                     var end = start + 4 + text.length;
                     end += copy.substr(end).match(/^--!?>?/)[0].length;
                     var kept = "<!--mce:protected " + encoded(as_written(copy.slice(start, end))) + "-->";
                     if(matched_in(kept)) continue;
+                    in_browser[as_written(text)]--;
                     content += copy.slice(at, start) + kept;
                     at = end;
                 }
