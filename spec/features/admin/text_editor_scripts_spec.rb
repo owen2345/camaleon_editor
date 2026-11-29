@@ -288,6 +288,19 @@ RSpec.describe 'scripts in the text editor', :js do
     end
   end
 
+  # The protect setting writes each of its parts as a comment, after the plugin examines the content.
+  # A "<!--" in such a part starts no comment, and the content gets no end of a comment.
+  it 'adds no end of a comment to a "<!--" in a part that the protect setting keeps' do
+    set_up_text_editors(%w[protected_start], <<~JS)
+      cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g]})
+    JS
+    content = "<p>intro</p><% start = '<!--' %>"
+
+    answer = through_the_text_editor(content, editor: "tinymce.get('protected_start')")
+
+    expect(answer.delete("\n")).to eq(content)
+  end
+
   # The page break plugin of the editor works on the content as a string. It replaces each page break
   # separator with the markup of its placeholder image. It also replaces a separator in the text of a
   # script or a text area, and in an attribute value. The grid editor plugin hides each separator from
