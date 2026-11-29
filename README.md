@@ -85,6 +85,9 @@ source view.
   with no paragraph around it. The attributes come back as the editor writes them (double quotes,
   `async=""`).
 - A text editor ends a script at the same closing tag as a browser.
+- A text editor reads a comment that nothing closes up to the end of the content, as a browser
+  does. The markup after the start of the comment, a script included, stays in the comment. The
+  editor returns the comment with its end added.
 - TinyMCE 4.7.4 or later is necessary. The gem requires it from `tinymce-rails`.
 
 ### Parts that the protect setting keeps

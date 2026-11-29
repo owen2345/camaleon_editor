@@ -1392,6 +1392,48 @@ jQuery(function(){
             editor.on("PreInit", function(){ editor.schema.getSpecialElements().script = script_end; });
         }
 
+        // For a browser, a comment that nothing closes contains all the markup after it. A script
+        // there never runs. TinyMCE reads the start of such a comment as text, and the markup after
+        // it as content. A script there came back from the editor as a script that runs. The parser
+        // of TinyMCE finds a comment only from its start to its end, and its schema has no entry for
+        // a comment. For this reason, the listener adds the end of a comment at the end of the
+        // content, as a browser reads it. A closed comment comes back as it was written, so the
+        // content of the editor needs no change on the way out.
+        // - Only the last "<!--" is examined. If an end follows it, an end follows each "<!--"
+        //   before it. Directly after "<!--", a browser also ends a comment at ">" or "->". The
+        //   parser adds a ">" to the end of the content before it reads it. Thus a comment at the
+        //   end of the content that ends with "--" or "--!" is closed for the parser.
+        // - The editor reads no comment in an attribute value or in the text of a script, for
+        //   example. For this reason, the parser of the editor reads the content with the end added.
+        //   The end stays only if the parser reads a comment last.
+        // - The protect setting writes its parts as comments after this listener. The parser reads
+        //   the content with those comments, as the editor reads it later. Limit: a protected part
+        //   after the "<!--" ends the comment for the editor, as it did before this listener.
+        // - The listener runs before page_break_separators_kept, so it sees each page break
+        //   separator. A separator after the "<!--" ends the comment for a browser, and the content
+        //   gets no end. Limit: the editor then reads the separator as a page break and the "<!--"
+        //   as text, as it did before this listener.
+        var COMMENT_END = /--!?>/;
+        var comment_closed_at_the_end = function(editor){
+            editor.on("BeforeSetContent", function(e){
+                if(e.format === "raw" || typeof e.content !== "string") return;
+                var read = e.content;
+                tinymce.each(editor.settings.protect, function(pattern){
+                    read = read.replace(pattern, function(part){ return "<!--mce:protected " + escape(part) + "-->"; });
+                });
+                var start = read.lastIndexOf("<!--");
+                if(start === -1) return;
+                var after = read.substr(start + 4);
+                if(/^-?>/.test(after) || COMMENT_END.test(after + ">")) return;
+                var last = null, settings = {validate: editor.settings.validate};
+                tinymce.each("comment cdata text start end pi doctype".split(" "), function(kind){
+                    settings[kind] = function(){ last = kind; };
+                });
+                new tinymce.html.SaxParser(settings, editor.schema).parse(read + " -->");
+                if(last === "comment") e.content += "-->";
+            });
+        }
+
         // A plugin of the editor can mark text with its own elements (for example, a visible
         // no-break space). The editor removes them when its content is read, but in a script they
         // come back as part of the script text. For this reason, the elements in each script are
@@ -1813,7 +1855,7 @@ jQuery(function(){
             });
         }
 
-        // Each text editor of the page gets the ten hooks when TinyMCE adds it, before it reads its
+        // Each text editor of the page gets the eleven hooks when TinyMCE adds it, before it reads its
         // settings. The hooks of core do not reach each editor. The settings hook runs when core
         // makes its settings, and the editor hooks run from the setup of those settings. A page can
         // add its own lists to the settings of core, pass its own setup, or set up an editor
@@ -1823,6 +1865,7 @@ jQuery(function(){
             paste_without_scripts(added.editor);
             script_takes_no_paragraph(added.editor);
             script_ends_as_in_a_browser(added.editor);
+            comment_closed_at_the_end(added.editor);
             script_text_alone(added.editor);
             protected_parts_kept(added.editor);
             page_break_separators_kept(added.editor);

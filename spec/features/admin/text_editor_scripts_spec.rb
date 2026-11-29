@@ -252,6 +252,42 @@ RSpec.describe 'scripts in the text editor', :js do
     expect(script_types_in_the_text_editor).to eq(['mce-no/type'])
   end
 
+  # For a browser, a comment that nothing closes contains all the markup after it. A script there
+  # never runs on the public page. TinyMCE read the start of such a comment as text, and the script
+  # then came back as a script that runs. The plugin closes the comment at the end of the content, as
+  # a browser does. The markup after the start of the comment then stays in the comment.
+  it 'reads a comment that nothing closes up to the end of the content, as a browser does' do
+    [
+      "<p>intro</p><!-- note #{script}<p>after</p>",
+      "<p>intro</p><script>var end = '-->';</script><!-- note #{script}<p>after</p>",
+      "<p>intro</p><!-- first <!-- second #{script}<p>after</p>"
+    ].each do |content|
+      expect(through_the_text_editor(content).delete("\n")).to eq("#{content}-->")
+      expect(script_types_in_the_text_editor).to eq(content.include?('var end') ? ['mce-no/type'] : [])
+      within_frame(find('.mce-edit-area iframe')) { expect(page).to have_no_css('p', text: 'after') }
+    end
+  end
+
+  # A comment that is closed stays as it was written, a script in it included.
+  it 'gives back a comment that is closed as it was' do
+    content = "<p>intro</p><!-- note #{script} --><p>after</p>"
+
+    expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    expect(script_types_in_the_text_editor).to be_empty
+  end
+
+  # The editor reads no comment in an attribute value or in the text of a script. There a "<!--"
+  # that nothing closes starts no comment, and the content gets no end of a comment. (The editor
+  # writes the "<" of an attribute value as "&lt;".)
+  it 'adds no end of a comment to a "<!--" that the editor reads as no comment' do
+    {
+      '<p title="<!-- note">intro</p>' => '<p title="&lt;!-- note">intro</p>',
+      "<p>intro</p><script>var start = '<!--';</script>" => "<p>intro</p><script>var start = '<!--';</script>"
+    }.each do |content, returned|
+      expect(through_the_text_editor(content).delete("\n")).to eq(returned)
+    end
+  end
+
   # The page break plugin of the editor works on the content as a string. It replaces each page break
   # separator with the markup of its placeholder image. It also replaces a separator in the text of a
   # script or a text area, and in an attribute value. The grid editor plugin hides each separator from
