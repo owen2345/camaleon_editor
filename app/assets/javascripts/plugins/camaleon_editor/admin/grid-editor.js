@@ -1659,7 +1659,7 @@ jQuery(function(){
         // letters, digits and "@*_+-./", and a pattern can match them. For this reason, the protected
         // part writes each character as a "%" code. When a pattern still matches in the protected
         // part, the comment stays as it was written, and the matches in it come back as before.
-        // A browser can end a comment at another place than the parser of the editor: it ends "<!-->"
+        // A browser can end a comment at another place than the parser of the editor. It ends "<!-->"
         // and "<!--->" at once, and it ends a comment at a "-->" in a match. The protected part then
         // gives back markup that the editor shows as a comment, and the page shows it or runs it.
         // For this reason, the listener keeps a comment only when DOMParser also reads the content
@@ -1723,18 +1723,24 @@ jQuery(function(){
                 var in_browser = browser_comments(e.content), content = "", at = 0;
                 for(var i = 0; i < comments.length; i++){
                     var text = comments[i];
-                    if(!in_browser[as_written(text)]) continue;
+                    // A browser reads a CR, or a CR and a LF, as one LF.
+                    var data = as_written(text).replace(/\r\n?/g, "\n");
+                    if(!in_browser[data]) continue;
                     // The marker is in the copy only one time, so the search finds the comment.
                     // The parser adds a space before a comment text that starts with ">". A browser
                     // ends such a comment ("<!-->") at once, and the search finds no comment.
                     var start = copy.indexOf("<!--" + text, at);
                     if(start === -1) continue;
-                    // The parser reads the copy with a ">" added at the end.
+                    // The parser reads the copy with a ">" added at the end. Thus a comment at the end
+                    // can end with "--" or "--!". The protected part then gets the ">". Otherwise a
+                    // browser reads the content after the comment in the editor as part of the comment.
                     var end = start + 4 + text.length;
-                    end += copy.substr(end).match(/^--!?>?/)[0].length;
-                    var kept = "<!--mce:protected " + encoded(as_written(copy.slice(start, end))) + "-->";
+                    var closing = copy.substr(end).match(/^--!?>?/)[0];
+                    end += closing.length;
+                    var written = as_written(copy.slice(start, end)) + (/>$/.test(closing) ? "" : ">");
+                    var kept = "<!--mce:protected " + encoded(written) + "-->";
                     if(matched_in(kept)) continue;
-                    in_browser[as_written(text)]--;
+                    in_browser[data]--;
                     content += copy.slice(at, start) + kept;
                     at = end;
                 }

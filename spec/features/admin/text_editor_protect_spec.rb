@@ -323,8 +323,8 @@ RSpec.describe 'parts that the protect setting keeps', :js do
   # around it, and the rest of that comment shows as text.
   context 'with a part in a comment' do
     # The text editor gets the markup. The helper returns the text and the number of scripts that the
-    # editor shows, and the same for the content that it gives back, as a browser reads it. The editor
-    # shows no part, so the text of the content has no part.
+    # editor shows. It returns the same for the content that the editor gives back, as a browser reads
+    # it. The editor shows no part, so the text of the content has no part.
     def as_the_editor_and_a_browser_read(markup)
       page.evaluate_script(<<~JS, markup)
         (function(markup){
@@ -366,6 +366,23 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       content = '<p>a</p><!-- <% x %> and <% y %> --><p>b</p><!-- <% z %> --!><p>c</p>'
 
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    # The parser of the editor reads the content with a ">" added at the end. Without the ">", a
+    # browser reads the content that the editor adds after the comment as part of the comment.
+    %w[-- --!].each do |closing|
+      it "gives back a comment that ends the content with \"#{closing}\" with its \">\"" do
+        answer = through_the_text_editor("<p>a</p><!-- note <% x %> #{closing}")
+
+        expect(answer.delete("\n")).to eq("<p>a</p><!-- note <% x %> #{closing}>")
+      end
+    end
+
+    # A browser reads a CR and a LF in a comment as one LF.
+    it 'gives back a comment with a CR and a LF as it was written' do
+      content = "<p>a</p><!-- note\r\n<% x %> --><p>b</p>"
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content.delete("\n"))
     end
 
     it 'gives back a comment with a part and a page break separator as it was written' do
