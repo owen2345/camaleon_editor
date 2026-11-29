@@ -1555,8 +1555,9 @@ jQuery(function(){
             // Then the serializer writes the style again at a read, and breaks a match. For this
             // reason, the search also copies such a style into data-mce-style as it was written.
             // The search walks the body only when the content of the write holds a match. Each
-            // SetContent gives that content as a string. There the serializer encodes the "<" and
-            // ">" of a comment in an attribute value, and data-mce-html holds the comment escaped.
+            // SetContent gives that content as a string. There a comment in an attribute value can
+            // have "&lt;" and "&gt;", and data-mce-html holds the comment escaped. The test finds
+            // each form.
             var filtered = Object.create(null);
             var part_written = /mce(?::|%3A)protected/;
             var attribute_filter = function(nodes){
