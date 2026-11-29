@@ -1644,6 +1644,63 @@ jQuery(function(){
             });
         }
 
+        // TinyMCE writes each match of the protect setting as a comment. In a comment of the content,
+        // the end of that comment also ends the comment around it. The rest of the comment around it
+        // then shows as text, and the match comes back escaped.
+        // For this reason, the listener writes each comment with a match as one protected part,
+        // before TinyMCE writes the matches. TinyMCE gives back that part as it was written.
+        // To find the comments as the parser of the editor reads them, the listener writes each match
+        // as a marker in a copy of the content. A marker has only letters, so it cannot end a
+        // comment. The parser then reads the copy. A comment in an attribute value or in raw text is
+        // no comment for the parser, and stays as it was written.
+        // The listener runs before page_break_separators_kept. Thus a page break separator in such a
+        // comment is part of the protected part, and comes back as it was written.
+        // Limit: a comment that nothing closes is no comment for the parser. There the first match
+        // still ends the comment, as before this listener, and comes back escaped.
+        var protected_comments_kept = function(editor){
+            var patterns = editor.settings.protect;
+            if(!patterns) return;
+            var prefix = "mceprotectedcomment" + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "q";
+            var markers = new RegExp(prefix + "([a-j]+)z", "g");
+            var marker = function(n){
+                return prefix + String(n).replace(/\d/g, function(digit){ return "abcdefghij".charAt(digit); }) + "z";
+            };
+            var number = function(letters){
+                return Number(letters.replace(/[a-j]/g, function(letter){ return "abcdefghij".indexOf(letter); }));
+            };
+            editor.on("BeforeSetContent", function(e){
+                if(typeof e.content !== "string") return;
+                var parts = [], comments = [];
+                var as_written = function(text){
+                    return text.replace(markers, function(found, letters){ return parts[number(letters)]; });
+                };
+                var copy = e.content;
+                tinymce.each(patterns, function(pattern){
+                    copy = copy.replace(pattern, function(part){ return marker(parts.push(as_written(part)) - 1); });
+                });
+                if(!parts.length) return;
+                new tinymce.html.SaxParser({
+                    validate: editor.settings.validate, allow_conditional_comments: true,
+                    comment: function(text){ if(text.indexOf(prefix) !== -1) comments.push(text); }
+                }, editor.schema).parse(copy);
+                if(!comments.length) return;
+                var content = "", at = 0;
+                for(var i = 0; i < comments.length; i++){
+                    // The marker is in the copy only one time, so the search finds the comment.
+                    // The parser adds a space before a comment text that starts with ">".
+                    var text = comments[i], start = copy.indexOf("<!--" + text, at);
+                    if(start === -1 && text.charAt(0) === " ") start = copy.indexOf("<!--" + (text = text.substr(1)), at);
+                    if(start === -1) continue;
+                    // The parser reads the copy with a ">" added at the end.
+                    var end = start + 4 + text.length;
+                    end += copy.substr(end).match(/^--!?>?/)[0].length;
+                    content += copy.slice(at, start) + "<!--mce:protected " + escape(as_written(copy.slice(start, end))) + "-->";
+                    at = end;
+                }
+                e.content = as_written(content + copy.slice(at));
+            });
+        }
+
         // The page break separator is the pagebreak_separator setting ("<!-- pagebreak -->" by
         // default), in each letter case. Before the editor reads content, its page break plugin
         // replaces each separator with the markup of a placeholder image. The plugin works on the
@@ -1813,7 +1870,7 @@ jQuery(function(){
             });
         }
 
-        // Each text editor of the page gets the ten hooks when TinyMCE adds it, before it reads its
+        // Each text editor of the page gets the eleven hooks when TinyMCE adds it, before it reads its
         // settings. The hooks of core do not reach each editor. The settings hook runs when core
         // makes its settings, and the editor hooks run from the setup of those settings. A page can
         // add its own lists to the settings of core, pass its own setup, or set up an editor
@@ -1824,6 +1881,7 @@ jQuery(function(){
             script_takes_no_paragraph(added.editor);
             script_ends_as_in_a_browser(added.editor);
             script_text_alone(added.editor);
+            protected_comments_kept(added.editor);
             protected_parts_kept(added.editor);
             page_break_separators_kept(added.editor);
             undo_levels_without_marks(added.editor);

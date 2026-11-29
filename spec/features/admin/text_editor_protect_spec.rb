@@ -319,6 +319,47 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
   end
 
+  # TinyMCE writes a part as a comment. In a comment, the end of that comment ends the comment
+  # around it, and the rest of that comment shows as text.
+  context 'with a part in a comment' do
+    it 'gives back the comment as it was written' do
+      content = '<p>a</p><!-- note <% x %> --><p>b</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    it 'gives back each comment with two parts as it was written' do
+      content = '<p>a</p><!-- <% x %> and <% y %> --><p>b</p><!-- <% z %> --!><p>c</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    it 'gives back a comment with a part and a page break separator as it was written' do
+      content = '<p>a</p><!-- <% x %> <!-- pagebreak --><p>b</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    it 'gives back a comment in the text of a script as it was written' do
+      content = %(<script>var a = '<!-- <% x %> -->';</script>)
+
+      expect(through_the_text_editor(content)).to eq(content)
+    end
+
+    it 'gives back a comment in an attribute value with the encoding of an attribute value' do
+      answer = through_the_text_editor('<p title="<!-- <% x %> -->">a</p>')
+
+      expect(answer).to eq('<p title="&lt;!-- &lt;% x %&gt; --&gt;">a</p>')
+    end
+
+    it 'gives back a comment with a part in an editor without the protect setting as it was written' do
+      set_up_text_editors(%w[unprotected], 'cama_get_tinymce_settings({selector: selector})')
+      content = '<p>a</p><!-- note <% x %> --><p>b</p>'
+
+      expect(through_the_text_editor(content, id: 'unprotected').delete("\n")).to eq(content)
+    end
+  end
+
   it 'leaves the content of a text editor without the protect setting as the editor gives it' do
     set_up_text_editors(%w[unprotected], 'cama_get_tinymce_settings({selector: selector})')
     content = "<script>var a = '<!--mce:protected %3C-->';</script><p title=\"&lt;!--mce:protected %3C--&gt;\">a</p>"
