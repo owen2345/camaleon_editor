@@ -6,6 +6,10 @@
 
 On a page that gives a text editor the `protect` setting, a comment with a match no longer loses the match at a save. A `-->` no longer shows as text after it. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
 
+### Fix: an undo keeps each match of the protect setting
+
+With a `protect` pattern of only letters, digits and `@*_+-./`, for example `/@@\w+@@/g`, an undo no longer breaks a match. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
 ### Fix: a text editor gives back each part that the protect setting keeps
 
 A part in raw text or in an attribute value no longer comes back as an escaped `<!--mce:protected` comment. Raw text is the text of a script, a text area or a similar element. There the part comes back as it was written. An attribute value gets the part with the encoding of an attribute value. [#30](https://github.com/owen2345/camaleon_editor/pull/30).
