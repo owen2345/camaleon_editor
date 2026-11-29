@@ -87,6 +87,26 @@ source view.
 - A text editor ends a script at the same closing tag as a browser.
 - TinyMCE 4.7.4 or later is necessary. The gem requires it from `tinymce-rails`.
 
+### Parts that the protect setting keeps
+
+A page can give a text editor the `protect` setting of TinyMCE: a list of patterns, for example
+`[/<%[\s\S]*?%>/g]`. TinyMCE keeps each match out of the editor and puts it back at a read. On a
+page that loads the grid editor, a match also comes back in these places:
+
+- In raw text, as it was written. Raw text is the text of a script, a style, a text area or a
+  similar element.
+- In an attribute value, with the encoding of an attribute value. Thus a quote or a `<` in the
+  match cannot end the value.
+- In the content of a media element that the editor shows as a preview, as it was written. With
+  `media_filter_html: true`, a match in an attribute value there comes back encoded.
+
+Limits:
+
+- A style change in the editor, for example an alignment, loses a match in that style attribute.
+- With `media_filter_html: true`, the media plugin writes each style attribute of media content
+  again. A match that is a whole declaration then comes back as the escaped comment, and a match
+  in a color value comes back in lowercase.
+
 ### Permissions for a save
 
 Core applies its rules to changed content, and the text editor's version of a grid is changed

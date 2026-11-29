@@ -1406,6 +1406,244 @@ jQuery(function(){
             });
         }
 
+        // The protect setting of an editor is a list of patterns, for example [/<%[\s\S]*?%>/g].
+        // Before the editor reads content, it writes each match as a comment: "<!--mce:protected "
+        // and the match in the form that escape() gives. A read puts back a match only where the
+        // parser of the editor finds a comment. In raw text and in an attribute value, the parser
+        // finds no comment, and the match stays escaped. Raw text is the text of a script, a text
+        // area or a similar element.
+        // For this reason, filters of the serializer put back each match there. In raw text, the
+        // match goes back as it was written. In an attribute value, the serializer encodes the match
+        // as it encodes all attribute values. Thus a quote or a "<" in the match cannot end the value
+        // or add markup.
+        var PROTECTED = /<!--mce:protected ([\w@*+\-.\/%]*)-->/g;
+        // A browser writes the text of a text area or a title with "&lt;" and "&gt;", also the start
+        // and the end of the comment.
+        var PROTECTED_ENCODED = /&lt;!--mce:protected ([\w@*+\-.\/%]*)--&gt;/g;
+        // In an svg, a title or a text area is not raw text. There a browser reads the comment as a
+        // comment node and writes it as it is. Thus each form of the comment can be there.
+        var PROTECTED_EITHER = new RegExp(PROTECTED.source + "|" + PROTECTED_ENCODED.source, "g");
+        var protected_parts_kept = function(editor){
+            if(!editor.settings.protect) return;
+            var put_back = function(text, form, encode){
+                return text.replace(form, function(comment, part, encoded_part){
+                    if(part === undefined) part = encoded_part;
+                    return encode ? encode(unescape(part)) : unescape(part);
+                });
+            };
+            var attributes_put_back = function(node){
+                for(var i = 0; i < node.attributes.length; i++){
+                    var attribute = node.attributes[i];
+                    if(attribute.value.indexOf("<!--mce:protected ") !== -1) node.attr(attribute.name, put_back(attribute.value, PROTECTED));
+                }
+            };
+            var encoded = function(text){ return tinymce.html.Entities.encodeRaw(text, true); };
+            // The walk gives to found the root, if it is an element, and each element in it that
+            // the selector finds. The content of a template element is not in the tree of the
+            // document. For this reason, the walk also goes through the content of each template
+            // that it finds.
+            var each_element = function(root, selector, found){
+                var roots = [root];
+                var visit = function(element){
+                    if(element.nodeName === "TEMPLATE" && element.content) roots.push(element.content);
+                    found(element);
+                };
+                if(root.nodeType === 1) visit(root);
+                for(var r = 0; r < roots.length; r++){
+                    var elements = roots[r].querySelectorAll(selector);
+                    for(var i = 0; i < elements.length; i++) visit(elements[i]);
+                }
+            };
+            // With element_format xhtml, a filter of the serializer changes the text of a script or a
+            // style. It removes a "<!--" at the start and a "-->" at the end of the text. Then it puts
+            // the text in a CDATA section or in a comment. That filter runs before the filters of the
+            // plugin, and it can remove the start or the end of a comment of the protect setting.
+            // For this reason, before each read, guards go into the copy of the document for the
+            // read. A guard goes before a comment at the start of the text, and before a "//" in
+            // front of it. A guard also goes after a comment at the end. The filter for raw text then
+            // removes each guard.
+            // In an svg element, a browser reads the comment in a style or a script as a comment
+            // node, not as text. For this reason, the guards go into the markup of the element.
+            // Limit: a read with no_events gives no PreProcess, and thus gets no guards.
+            var guard = "mceprotected" + Math.random().toString(36).slice(2) + "x";
+            var guarded_start = /^(\s*)(?=(?:\/\/)?\s*<!--mce:protected )/;
+            var guarded_end = /(<!--mce:protected [\w@*+\-.\/%]*-->)(\s*)$/;
+            var guards_added = function(root){
+                if(editor.settings.element_format !== "xhtml" || !root || !root.querySelectorAll) return;
+                each_element(root, "script, style, template", function(element){
+                    if(!/^(script|style)$/i.test(element.nodeName)) return;
+                    var markup = element.innerHTML;
+                    var with_guards = markup.replace(guarded_start, "$1" + guard).replace(guarded_end, "$1" + guard + "$2");
+                    if(with_guards !== markup) element.innerHTML = with_guards;
+                });
+            };
+            // The filters for the text of the special elements. TinyMCE reads the content of a special
+            // element as one text node. Each filter removes the guards first.
+            var raw_text_names = Object.create(null);
+            var texts_put_back = function(nodes, put){
+                for(var i = 0; i < nodes.length; i++){
+                    for(var child = nodes[i].firstChild; child; child = child.next){
+                        if(child.type === 3) child.value = put(child.value.split(guard).join(""), nodes[i].name);
+                    }
+                }
+            };
+            // The editor gets this listener before it loads its plugins. Thus the listener runs before
+            // the PreInit listeners of the plugins.
+            editor.on("PreInit", function(){
+                // When the editor gets content, a filter of its parser writes each style attribute
+                // again. It splits each declaration at its first colon and lowercases a color value,
+                // and thus breaks a match. The filter does not change a value that has a copy in
+                // data-mce-style, and the serializer gives back that copy as it is. For this reason,
+                // this callback goes first in the list of the style filter. It copies a value with a
+                // match into data-mce-style as it was written. The list is internal to TinyMCE: in a
+                // version without getAttributeFilters, the parser still writes the value again.
+                // Limit: a change of the style in the editor, for example an alignment, writes the
+                // value again from the reading of the browser. The browser ignores a declaration with
+                // a match, so the match is lost.
+                var parser_filters = editor.parser.getAttributeFilters ? editor.parser.getAttributeFilters() : [];
+                for(var f = 0; f < parser_filters.length; f++){
+                    if(parser_filters[f].name !== "style") continue;
+                    parser_filters[f].callbacks.unshift(function(nodes){
+                        for(var i = 0; i < nodes.length; i++){
+                            var style = nodes[i].attr("style");
+                            if(style && style.indexOf("<!--mce:protected ") !== -1 && !("data-mce-style" in nodes[i].attributes.map))
+                                nodes[i].attr("data-mce-style", style);
+                        }
+                    });
+                }
+                var names = Object.keys(editor.schema.getSpecialElements());
+                for(var n = 0; n < names.length; n++) raw_text_names[names[n]] = true;
+                editor.serializer.addNodeFilter(names.join(","), function(nodes){
+                    texts_put_back(nodes, function(text, name){
+                        return put_back(text, name === "textarea" || name === "title" ? PROTECTED_EITHER : PROTECTED);
+                    });
+                });
+                // The media plugin shows an iframe, a video, an audio or an object as a preview
+                // element. Its filter for the data-mce-object attribute makes the element again from
+                // the attributes of the preview. The data-mce-html attribute of the preview gives the
+                // content: its markup, escaped. This filter runs first, because it is added first.
+                // With media_filter_html true, the media plugin writes that markup again with its
+                // sanitizer, when it gets the content and at each read. The sanitizer encodes the
+                // text and the attribute values. It removes some tags and attributes, also in a match,
+                // but it keeps each comment as it is. In an attribute value, the comment has "&lt;"
+                // and "&gt;". The match goes back encoded there, so that a quote cannot end the value.
+                // In text, the match stays a comment with the guard in its name. After the read,
+                // PostProcess puts back the match as it was written. A read with no_events or in the
+                // tree format gives no PostProcess. There the match goes back now, encoded while
+                // media_filter_html is true, else as it was written.
+                // With media_filter_html false, the markup is the content as it was written. There
+                // the comment in an attribute value has no "&lt;" and "&gt;", so the match goes back
+                // as it was written, as in text.
+                // Limit: with media_filter_html true, the sanitizer also writes each style attribute
+                // of that markup again, when it gets the content and at each read. A match that is a
+                // whole declaration then comes back as the escaped comment. A match in a color value
+                // comes back in lowercase.
+                editor.serializer.addAttributeFilter("data-mce-object", function(nodes, name, args){
+                    var later = !args.no_events && args.format !== "tree";
+                    var filter_on = editor.getParam("media_filter_html", true);
+                    var in_text = function(comment, part){
+                        if(later) return "<!--" + guard + part + "-->";
+                        return filter_on ? encoded(unescape(part)) : unescape(part);
+                    };
+                    for(var i = 0; i < nodes.length; i++){
+                        attributes_put_back(nodes[i]);
+                        // The live preview of an iframe holds the iframe. The media plugin takes the
+                        // width and the height from that iframe.
+                        if(nodes[i].firstChild && nodes[i].firstChild.type === 1) attributes_put_back(nodes[i].firstChild);
+                        var html = nodes[i].attr("data-mce-html");
+                        if(!html || html.indexOf("mce%3Aprotected") === -1) continue;
+                        html = put_back(unescape(html).replace(PROTECTED, in_text), PROTECTED_ENCODED, encoded);
+                        nodes[i].attr("data-mce-html", escape(html));
+                    }
+                });
+            });
+            // The serializer filters an attribute only by its name. After each write, the search finds
+            // the names of the attributes that hold a match. It adds a filter for each name that it did
+            // not find before. A match comes into the editor only through a write: the protect setting
+            // makes its comment at BeforeSetContent, and each write then gives SetContent. Thus a read
+            // gets no search of its own, also a read with no_events.
+            // The parser of the editor writes each attribute name in lowercase. A browser keeps the
+            // letter case of some names, for example viewBox of an svg element. Thus the search adds
+            // the filter for the name in lowercase.
+            // The media plugin gives the style of a media element to its preview element. The style
+            // filter of the parser does not see that style, so the preview has no data-mce-style.
+            // Then the serializer writes the style again at a read, and breaks a match. For this
+            // reason, the search also copies such a style into data-mce-style as it was written. A write
+            // in the raw format does not go through the parser, so the search copies such a style of
+            // each element. It skips an element in the content of a special element: the serializer
+            // reads that content as text and keeps each attribute there.
+            // The search walks the body only when the content of the write holds a match. Each
+            // SetContent gives that content as a string. There a comment in an attribute value can
+            // have "&lt;" and "&gt;", and data-mce-html holds the comment escaped. The test finds
+            // each form.
+            var filtered = Object.create(null);
+            var part_written = /mce(?::|%3A)protected/;
+            var attribute_filter = function(nodes){
+                for(var i = 0; i < nodes.length; i++) attributes_put_back(nodes[i]);
+            };
+            var in_raw_text = function(element){
+                var special = editor.schema.getSpecialElements();
+                for(var parent = element.parentNode; parent && parent.nodeType === 1; parent = parent.parentNode){
+                    if(special[parent.nodeName.toLowerCase()]) return true;
+                }
+                return false;
+            };
+            var names_filtered = function(root){
+                each_element(root, "*", function(element){
+                    var style = element.getAttribute("style");
+                    if(style && style.indexOf("<!--mce:protected ") !== -1 && !element.hasAttribute("data-mce-style") &&
+                       !in_raw_text(element))
+                        element.setAttribute("data-mce-style", style);
+                    for(var a = 0; a < element.attributes.length; a++){
+                        var attribute = element.attributes[a], name = attribute.name.toLowerCase();
+                        if(filtered[name] || attribute.value.indexOf("<!--mce:protected ") === -1) continue;
+                        filtered[name] = true;
+                        editor.serializer.addAttributeFilter(name, attribute_filter);
+                    }
+                });
+            };
+            // A plugin can add a special element at its PreInit, after the filter above. The media
+            // plugin adds video, audio and object. A browser reads their content as markup, so the
+            // comment of a match in text is a comment there. In an attribute value and in the text of
+            // a text area or a title, the comment has "&lt;" and "&gt;". Such content stays in the
+            // document only where the media plugin shows no preview, for example in a
+            // data-ephox-embed-iri element. After each write with a match, the search adds a filter
+            // for each special element that has none. It puts back a match in an attribute value
+            // encoded, and each other match as written.
+            // A browser writes a quote in an attribute value as "&quot;". Thus a tag ends at the first
+            // ">" after its quoted values.
+            var in_markup = new RegExp('<[a-zA-Z][^>"]*(?:"[^"]*"[^>"]*)*>|' + PROTECTED_EITHER.source, "g");
+            var markup_filter = function(nodes){
+                texts_put_back(nodes, function(text){
+                    return text.replace(in_markup, function(found, part, encoded_part){
+                        if(part === undefined && encoded_part === undefined)
+                            return put_back(put_back(found, PROTECTED), PROTECTED_ENCODED, encoded);
+                        return unescape(part === undefined ? encoded_part : part);
+                    });
+                });
+            };
+            var special_names_filtered = function(){
+                var names = Object.keys(editor.schema.getSpecialElements());
+                for(var n = 0; n < names.length; n++){
+                    if(raw_text_names[names[n]]) continue;
+                    raw_text_names[names[n]] = true;
+                    editor.serializer.addNodeFilter(names[n], markup_filter);
+                }
+            };
+            editor.on("SetContent", function(e){
+                if(typeof e.content === "string" && !part_written.test(e.content)) return;
+                special_names_filtered();
+                names_filtered(editor.getBody());
+            });
+            editor.on("PreProcess", function(e){ guards_added(e.node); });
+            // The filter for data-mce-object leaves each match in the text of media content as a
+            // comment with the guard in its name. Only that filter writes such a comment.
+            var media_part = new RegExp("<!--" + guard + "([\\w@*+\\-.\\/%]*)-->", "g");
+            editor.on("PostProcess", function(e){
+                if(typeof e.content === "string" && e.content.indexOf(guard) !== -1) e.content = put_back(e.content, media_part);
+            });
+        }
+
         // The page break separator is the pagebreak_separator setting ("<!-- pagebreak -->" by
         // default), in each letter case. Before the editor reads content, its page break plugin
         // replaces each separator with the markup of a placeholder image. The plugin works on the
@@ -1432,6 +1670,15 @@ jQuery(function(){
             var tokens = new RegExp(prefix + "(\\d+)x", "g");
             var as_written = function(text, encode){
                 return text.replace(tokens, function(token, n){ return encode ? encode(spellings[n]) : spellings[n]; });
+            };
+            // In raw text and in an attribute value, the comment of the protect setting is text. The
+            // separator is escaped in that comment too, so that protected_parts_kept finds its end.
+            // In the markup of the content of a media element, the comment in an attribute value has
+            // "&lt;" and "&gt;". An editor without the protect setting makes no such comment, so there
+            // the text keeps each separator as it was written.
+            var as_written_in_text = function(text){
+                if(!editor.settings.protect) return as_written(text);
+                return as_written(text.replace(PROTECTED_EITHER, function(comment){ return as_written(comment, escape); }));
             };
             editor.on("BeforeSetContent", function(e){
                 if(!editor.plugins.pagebreak || typeof e.content !== "string") return;
@@ -1466,9 +1713,14 @@ jQuery(function(){
                             if(node.nodeName === "TEMPLATE" && node.content) roots.push(node.content);
                             // The value is set on the attribute itself: setAttribute() of an older
                             // browser refuses some names that the parser keeps (for example "1x").
+                            // The media plugin keeps the markup of the content of a media element in
+                            // data-mce-html, escaped. The walk changes the tokens of that markup, and
+                            // then escapes it again.
                             for(i = 0; i < node.attributes.length; i++){
-                                if(node.attributes[i].value.indexOf(prefix) !== -1)
-                                    node.attributes[i].value = as_written(node.attributes[i].value);
+                                var attribute = node.attributes[i];
+                                if(attribute.value.indexOf(prefix) === -1) continue;
+                                attribute.value = attribute.name === "data-mce-html" ?
+                                    escape(as_written_in_text(unescape(attribute.value))) : as_written_in_text(attribute.value);
                             }
                         }
                         else if(node.data.indexOf(prefix) === -1) continue;
@@ -1477,7 +1729,7 @@ jQuery(function(){
                         else if(node.nodeType === 8 && node.data.indexOf("mce:protected ") === 0)
                             node.data = as_written(node.data, escape);
                         else if(node.nodeType === 8 || raw_text.hasOwnProperty(node.parentNode.nodeName.toLowerCase()))
-                            node.data = as_written(node.data);
+                            node.data = as_written_in_text(node.data);
                         else images.push(node);
                     }
                 }
@@ -1561,7 +1813,7 @@ jQuery(function(){
             });
         }
 
-        // Each text editor of the page gets the nine hooks when TinyMCE adds it, before it reads its
+        // Each text editor of the page gets the ten hooks when TinyMCE adds it, before it reads its
         // settings. The hooks of core do not reach each editor. The settings hook runs when core
         // makes its settings, and the editor hooks run from the setup of those settings. A page can
         // add its own lists to the settings of core, pass its own setup, or set up an editor
@@ -1572,6 +1824,7 @@ jQuery(function(){
             script_takes_no_paragraph(added.editor);
             script_ends_as_in_a_browser(added.editor);
             script_text_alone(added.editor);
+            protected_parts_kept(added.editor);
             page_break_separators_kept(added.editor);
             undo_levels_without_marks(added.editor);
             content_at_unload(added.editor);

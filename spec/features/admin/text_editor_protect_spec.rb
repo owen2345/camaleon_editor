@@ -1,0 +1,335 @@
+# frozen_string_literal: true
+
+# The protect setting of a text editor keeps each match of its patterns out of the editor, as a
+# comment. TinyMCE puts back a match only where its parser finds a comment. The plugin puts back
+# a match in raw text (the text of a script, a text area or a similar element) as it was written.
+# It puts back a match in an attribute value with the encoding of an attribute value.
+RSpec.describe 'parts that the protect setting keeps', :js do
+  init_site
+
+  before do
+    open_post_in_editor(@post)
+    set_up_text_editors(%w[protected], <<~JS)
+      cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], extended_valid_elements: 'textarea[*]'})
+    JS
+  end
+
+  # The content that the text editor with the field id `id` returns after it gets the markup.
+  def through_the_text_editor(markup, id: 'protected')
+    page.evaluate_script(<<~JS, markup, id)
+      (function(markup, id){
+        var editor = tinymce.get(id);
+        editor.setContent(markup);
+        return editor.getContent();
+      })(arguments[0], arguments[1])
+    JS
+  end
+
+  # A browser reads `markup`. The helper returns the value of the attribute `name` of the first element
+  # that `selector` finds, and the number of elements in the markup.
+  def as_a_browser_reads(markup, selector, name)
+    page.evaluate_script(<<~JS, markup, selector, name)
+      (function(markup, selector, name){
+        var body = new DOMParser().parseFromString(markup, 'text/html').body;
+        return [body.querySelector(selector).getAttribute(name), body.querySelectorAll('*').length];
+      })(arguments[0], arguments[1], arguments[2])
+    JS
+  end
+
+  it 'gives back a part in the text of a script as it was written' do
+    content = %(<script>var a = '<% x %>';</script>)
+
+    expect(through_the_text_editor(content)).to eq(content)
+  end
+
+  # With element_format xhtml, the serializer of TinyMCE changes the text of a script or a style. It
+  # removes a "<!--" at the start and a "-->" at the end of the text. Then it puts the text in a CDATA
+  # section or in a comment.
+  context 'with element_format xhtml' do
+    before do
+      set_up_text_editors(%w[xhtml], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], element_format: 'xhtml', valid_children: '+body[style]', extended_valid_elements: 'svg[*]'})
+      JS
+    end
+
+    it 'gives back a part at the start and at the end of the text of a script' do
+      content = '<script><% x %></script><script>// <% y %></script>'
+
+      expect(through_the_text_editor(content, id: 'xhtml').delete("\n"))
+        .to eq('<script>// <![CDATA[<% x %>// ]]></script><script>// <![CDATA[// <% y %>// ]]></script>')
+    end
+
+    it 'gives back a part at the end of the text of a style' do
+      content = '<style>p { color: red; } <% x %></style>'
+
+      expect(through_the_text_editor(content, id: 'xhtml').delete("\n"))
+        .to eq('<style><!--p { color: red; } <% x %>--></style>')
+    end
+
+    # In an svg element, a browser reads the comment of the part in a style as a comment node.
+    it 'gives back a part at the start of the text of a style in an svg' do
+      content = '<p><svg><style><% x %></style></svg></p>'
+
+      expect(through_the_text_editor(content, id: 'xhtml').delete("\n"))
+        .to eq('<p><svg><style><!--<% x %>--></style></svg></p>')
+    end
+
+    it 'gives back a part at the start of the text of a script that the serializer gets alone' do
+      answer = page.evaluate_script(<<~JS)
+        (function(){
+          var editor = tinymce.get('xhtml');
+          editor.setContent('<script><% x %></script>');
+          return editor.serializer.serialize(editor.getBody().querySelector('script'));
+        })()
+      JS
+
+      expect(answer.delete("\n")).to eq('<script>// <![CDATA[<% x %>// ]]></script>')
+    end
+  end
+
+  it 'gives back a part in the text of a text area as it was written' do
+    content = '<p>a <textarea>&lt;b&gt; <% x %></textarea></p>'
+
+    expect(through_the_text_editor(content)).to eq(content)
+  end
+
+  it 'gives back a part in an attribute value with the encoding of an attribute value' do
+    part = %(<% x "y" <b> %>)
+    answer = through_the_text_editor(%(<p><a title='#{part}' href="/x">a</a></p>))
+
+    expect(answer).to eq('<p><a title="&lt;% x &quot;y&quot; &lt;b&gt; %&gt;" href="/x">a</a></p>')
+    # the part does not end the value, and adds no element
+    expect(as_a_browser_reads(answer, 'a', 'title')).to eq([part, 2])
+  end
+
+  # A page can let a text editor keep template elements. The content of a template is not in the
+  # tree of the document.
+  it 'gives back a part in an attribute value in the content of a template' do
+    set_up_text_editors(%w[templates], <<~JS)
+      cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], extended_valid_elements: 'template[*]'})
+    JS
+    answer = through_the_text_editor(%(<template><span title="<% x %>">a</span></template>), id: 'templates')
+
+    expect(answer.delete("\n")).to eq('<p><template><span title="&lt;% x %&gt;">a</span></template></p>')
+  end
+
+  # A browser keeps the letter case of an attribute name of an svg element (viewBox). The parser of
+  # TinyMCE writes each attribute name in lowercase.
+  it 'gives back a part in an attribute value with uppercase letters in its name' do
+    set_up_text_editors(%w[drawings], <<~JS)
+      cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], extended_valid_elements: 'svg[*]'})
+    JS
+    answer = through_the_text_editor(%(<p><svg viewBox="<% box %>">a</svg></p>), id: 'drawings')
+
+    expect(answer).to eq('<p><svg viewbox="&lt;% box %&gt;">a</svg></p>')
+  end
+
+  # In an svg, a title is not raw text. A browser reads the comment of the part as a comment node,
+  # and writes it as it is, not with "&lt;" and "&gt;".
+  it 'gives back a part in the text of a title in an svg as it was written' do
+    set_up_text_editors(%w[drawings], <<~JS)
+      cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], extended_valid_elements: 'svg[*]'})
+    JS
+    answer = through_the_text_editor('<p><svg><title><% x %></title></svg></p>', id: 'drawings')
+
+    expect(answer.delete("\n")).to eq('<p><svg><title><% x %></title></svg></p>')
+  end
+
+  # The parser of TinyMCE writes each style attribute again. It splits each declaration at its first
+  # colon and lowercases a color value. A style attribute without a part is still written again.
+  it 'gives back a style attribute with a part as it was written' do
+    answer = through_the_text_editor(
+      '<p style="<% css %>">a</p><p style="color: <% C %>; text-align: center">b</p><p style="COLOR:RED">c</p>'
+    )
+
+    expect(answer.delete("\n")).to eq(
+      '<p style="&lt;% css %&gt;">a</p><p style="color: &lt;% C %&gt;; text-align: center">b</p>' \
+      '<p style="color: red;">c</p>'
+    )
+  end
+
+  # A write in the raw format does not go through the parser of TinyMCE.
+  it 'gives back a style attribute with a part that a write in the raw format adds as it was written' do
+    answer = page.evaluate_script(<<~JS)
+      (function(){
+        var editor = tinymce.get('protected');
+        editor.setContent('<p style="<% css %>">a</p>', {format: 'raw'});
+        return editor.getContent();
+      })()
+    JS
+
+    expect(answer).to eq('<p style="&lt;% css %&gt;">a</p>')
+  end
+
+  # A read with no_events gives no PreProcess event.
+  it 'gives back a part in an attribute value at a read with no_events' do
+    answer = page.evaluate_script(<<~JS)
+      (function(){
+        var editor = tinymce.get('protected');
+        editor.setContent('<p data-x="<% x %>">a</p>');
+        return editor.getContent({no_events: true});
+      })()
+    JS
+
+    expect(answer).to eq('<p data-x="&lt;% x %&gt;">a</p>')
+  end
+
+  # The search for the attribute names walks the body only after a write that holds a part.
+  it 'gives back a part in an attribute value that an insert adds after a write with no part' do
+    answer = page.evaluate_script(<<~JS)
+      (function(){
+        var editor = tinymce.get('protected');
+        editor.setContent('<p>a</p>');
+        editor.selection.select(editor.getBody().firstChild, true);
+        editor.selection.collapse(false);
+        editor.insertContent('<span data-inserted="<% y %>">b</span>');
+        return editor.getContent();
+      })()
+    JS
+
+    expect(answer).to eq('<p>a<span data-inserted="&lt;% y %&gt;">b</span></p>')
+  end
+
+  # The media plugin shows an iframe as a preview element, and makes the iframe again at a read.
+  it 'gives back a part in an attribute value of an iframe that the media plugin shows' do
+    answer = through_the_text_editor(%(<p><iframe src="<% url %>"></iframe></p>))
+
+    expect(answer).to eq('<p><iframe src="&lt;% url %&gt;"></iframe></p>')
+  end
+
+  # The live preview of an iframe holds the iframe, and the media plugin takes the width and the
+  # height from it.
+  it 'gives back a part in the width and the height of an iframe that the media plugin shows' do
+    answer = through_the_text_editor(%(<p><iframe width="<% w %>" height="<% h %>" src="/x"></iframe></p>))
+
+    expect(answer).to eq('<p><iframe src="/x" width="&lt;% w %&gt;" height="&lt;% h %&gt;"></iframe></p>')
+  end
+
+  # The media plugin shows no preview for a media element in a data-ephox-embed-iri element. There a
+  # browser reads the content of the media element as markup.
+  it 'gives back a part in the content of a video that the media plugin does not show' do
+    answer = through_the_text_editor(
+      %(<div data-ephox-embed-iri="/x"><video><% x %><source src="<% url %>"><textarea><% y %></textarea></video></div>)
+    )
+
+    expect(answer.delete("\n")).to eq(
+      '<div data-ephox-embed-iri="/x"><video><% x %><source src="&lt;% url %&gt;">' \
+      '<textarea><% y %></textarea></video></div>'
+    )
+  end
+
+  # The serializer reads the content of a video as text, and keeps each attribute there.
+  it 'adds no internal attribute to a style with a part in a video that the media plugin does not show' do
+    answer = through_the_text_editor(
+      %(<div data-ephox-embed-iri="/x"><video><source style="<% c %>" src="a.mp4"></video></div>)
+    )
+
+    expect(answer.delete("\n"))
+      .to eq('<div data-ephox-embed-iri="/x"><video><source style="&lt;% c %&gt;" src="a.mp4"></video></div>')
+  end
+
+  # The media plugin keeps the content of a video as markup in an attribute of the preview element.
+  # With media_filter_html true, the media plugin writes that markup again with its sanitizer.
+  context 'with media_filter_html true' do
+    before do
+      set_up_text_editors(%w[filtered], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], media_filter_html: true})
+      JS
+    end
+
+    # The media plugin gives the style of a media element to its preview element. The parser of
+    # TinyMCE does not see that style, and the serializer writes it again at a read.
+    it 'gives back a style attribute with a part of a media element as it was written' do
+      answer = through_the_text_editor(
+        '<p><iframe style="<% css %>" src="/x"></iframe></p>' \
+        '<p><video style="color: <% C %>"><source src="a.mp4"></video></p>',
+        id: 'filtered'
+      )
+
+      expect(answer.delete("\n")).to eq(
+        '<p><iframe style="&lt;% css %&gt;" src="/x"></iframe></p>' \
+        '<p><video style="color: &lt;% C %&gt;" width="300" height="150"><source src="a.mp4" /></video></p>'
+      )
+    end
+
+    it 'gives back a part in an attribute value of the content of a video, encoded' do
+      answer = through_the_text_editor(%(<p><video><source src="<% url %>"></video></p>), id: 'filtered')
+
+      expect(answer).to eq('<p><video width="300" height="150"><source src="&lt;% url %&gt;" /></video></p>')
+    end
+
+    it 'gives back a part in the text of the content of a video as it was written' do
+      answer = through_the_text_editor(%(<p><video><% x = "<b onclick='y'>" %></video></p>), id: 'filtered')
+
+      expect(answer).to eq(%(<p><video width="300" height="150"><% x = "<b onclick='y'>" %></video></p>))
+    end
+
+    # A read with no_events gives no PostProcess event.
+    it 'gives back a part in the text of the content of a video encoded at a read with no_events' do
+      answer = page.evaluate_script(<<~JS)
+        (function(){
+          var editor = tinymce.get('filtered');
+          editor.setContent('<p><video><% x = "<b onclick=\\'y\\'>" %></video></p>');
+          return editor.getContent({no_events: true});
+        })()
+      JS
+
+      expect(answer).to eq(%(<p><video width="300" height="150">&lt;% x = "&lt;b onclick='y'&gt;" %&gt;</video></p>))
+    end
+  end
+
+  # With media_filter_html false, the media plugin gives back the content of a video as it is.
+  it 'gives back a part in the text of the content of a video as it was written' do
+    set_up_text_editors(%w[unfiltered], <<~JS)
+      cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], media_filter_html: false})
+    JS
+    answer = through_the_text_editor(%(<p><video><source src="a.mp4"><% x %></video></p>), id: 'unfiltered')
+
+    expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4"><% x %></video></p>')
+  end
+
+  # The page break plugin replaces each separator before the editor reads content. The plugin keeps
+  # the separator where no page break can be, also in a part.
+  context 'with a page break separator in a part' do
+    it 'gives back the part in the text of a script and of a text area as it was written' do
+      part = '<% <!-- pagebreak --> %>'
+      content = %(<script>var a = '#{part}';</script><p>a <textarea>#{part}</textarea></p>)
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    it 'gives back the part in an attribute value with the encoding of an attribute value' do
+      answer = through_the_text_editor(%(<p title="<% <!-- pagebreak --> %>">a</p>))
+
+      expect(answer).to eq('<p title="&lt;% &lt;!-- pagebreak --&gt; %&gt;">a</p>')
+    end
+
+    # The media plugin keeps the content of a video escaped in an attribute of the preview element.
+    # With media_filter_html true, the media plugin writes that content again with its sanitizer.
+    it 'gives back the part in the content of a video' do
+      set_up_text_editors(%w[filtered], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], media_filter_html: true})
+      JS
+      part = '<% <!-- pagebreak --> %>'
+      answer = through_the_text_editor(%(<p><video><source src="#{part}">#{part}</video></p>), id: 'filtered')
+
+      expect(answer).to eq(
+        %(<p><video width="300" height="150"><source src="&lt;% &lt;!-- pagebreak --&gt; %&gt;" />#{part}</video></p>)
+      )
+    end
+  end
+
+  it 'leaves the content of a text editor without the protect setting as the editor gives it' do
+    set_up_text_editors(%w[unprotected], 'cama_get_tinymce_settings({selector: selector})')
+    content = "<script>var a = '<!--mce:protected %3C-->';</script><p title=\"&lt;!--mce:protected %3C--&gt;\">a</p>"
+
+    expect(through_the_text_editor(content, id: 'unprotected').delete("\n")).to eq(content)
+  end
+
+  it 'keeps a page break separator in text like a protected part, in an editor without the protect setting' do
+    set_up_text_editors(%w[unprotected], 'cama_get_tinymce_settings({selector: selector})')
+    content = "<script>var a = '<!--mce:protected <!-- pagebreak -->-->';</script>"
+
+    expect(through_the_text_editor(content, id: 'unprotected').delete("\n")).to eq(content)
+  end
+end
