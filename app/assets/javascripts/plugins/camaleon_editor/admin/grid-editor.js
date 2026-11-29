@@ -1564,10 +1564,10 @@ jQuery(function(){
             // The media plugin gives the style of a media element to its preview element. The style
             // filter of the parser does not see that style, so the preview has no data-mce-style.
             // Then the serializer writes the style again at a read, and breaks a match. For this
-            // reason, the search also copies such a style into data-mce-style as it was written. It
-            // copies only the style of a preview element. The parser sees each other element, except
-            // an element in the content of a special element. The serializer reads that content as
-            // text and keeps each attribute there.
+            // reason, the search also copies such a style into data-mce-style as it was written. A write
+            // in the raw format does not go through the parser, so the search copies such a style of
+            // each element. It skips an element in the content of a special element: the serializer
+            // reads that content as text and keeps each attribute there.
             // The search walks the body only when the content of the write holds a match. Each
             // SetContent gives that content as a string. There a comment in an attribute value can
             // have "&lt;" and "&gt;", and data-mce-html holds the comment escaped. The test finds
@@ -1577,11 +1577,18 @@ jQuery(function(){
             var attribute_filter = function(nodes){
                 for(var i = 0; i < nodes.length; i++) attributes_put_back(nodes[i]);
             };
+            var in_raw_text = function(element){
+                var special = editor.schema.getSpecialElements();
+                for(var parent = element.parentNode; parent && parent.nodeType === 1; parent = parent.parentNode){
+                    if(special[parent.nodeName.toLowerCase()]) return true;
+                }
+                return false;
+            };
             var names_filtered = function(root){
                 each_element(root, "*", function(element){
                     var style = element.getAttribute("style");
-                    if(style && style.indexOf("<!--mce:protected ") !== -1 && element.hasAttribute("data-mce-object") &&
-                       !element.hasAttribute("data-mce-style"))
+                    if(style && style.indexOf("<!--mce:protected ") !== -1 && !element.hasAttribute("data-mce-style") &&
+                       !in_raw_text(element))
                         element.setAttribute("data-mce-style", style);
                     for(var a = 0; a < element.attributes.length; a++){
                         var attribute = element.attributes[a], name = attribute.name.toLowerCase();

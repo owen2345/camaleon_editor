@@ -148,6 +148,19 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     )
   end
 
+  # A write in the raw format does not go through the parser of TinyMCE.
+  it 'gives back a style attribute with a part that a write in the raw format adds as it was written' do
+    answer = page.evaluate_script(<<~JS)
+      (function(){
+        var editor = tinymce.get('protected');
+        editor.setContent('<p style="<% css %>">a</p>', {format: 'raw'});
+        return editor.getContent();
+      })()
+    JS
+
+    expect(answer).to eq('<p style="&lt;% css %&gt;">a</p>')
+  end
+
   # A read with no_events gives no PreProcess event.
   it 'gives back a part in an attribute value at a read with no_events' do
     answer = page.evaluate_script(<<~JS)
