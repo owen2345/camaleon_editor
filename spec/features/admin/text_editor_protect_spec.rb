@@ -452,8 +452,8 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
-    # The content of a template is not in the tree of the document. The test that a browser reads the
-    # comment also reads the content of each template.
+    # The content of a template is not in the tree of the document. The listener checks that a browser
+    # reads the comment, and that check also reads the content of each template.
     it 'gives back a comment with a part in the content of a template as it was written' do
       set_up_text_editors(%w[templates], <<~JS)
         cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], extended_valid_elements: 'template[*]'})
