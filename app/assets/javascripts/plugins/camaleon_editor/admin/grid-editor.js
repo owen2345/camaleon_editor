@@ -1564,7 +1564,10 @@ jQuery(function(){
             // The media plugin gives the style of a media element to its preview element. The style
             // filter of the parser does not see that style, so the preview has no data-mce-style.
             // Then the serializer writes the style again at a read, and breaks a match. For this
-            // reason, the search also copies such a style into data-mce-style as it was written.
+            // reason, the search also copies such a style into data-mce-style as it was written. It
+            // copies only the style of a preview element. The parser sees each other element, except
+            // an element in the content of a special element. The serializer reads that content as
+            // text and keeps each attribute there.
             // The search walks the body only when the content of the write holds a match. Each
             // SetContent gives that content as a string. There a comment in an attribute value can
             // have "&lt;" and "&gt;", and data-mce-html holds the comment escaped. The test finds
@@ -1577,7 +1580,8 @@ jQuery(function(){
             var names_filtered = function(root){
                 each_element(root, "*", function(element){
                     var style = element.getAttribute("style");
-                    if(style && style.indexOf("<!--mce:protected ") !== -1 && !element.hasAttribute("data-mce-style"))
+                    if(style && style.indexOf("<!--mce:protected ") !== -1 && element.hasAttribute("data-mce-object") &&
+                       !element.hasAttribute("data-mce-style"))
                         element.setAttribute("data-mce-style", style);
                     for(var a = 0; a < element.attributes.length; a++){
                         var attribute = element.attributes[a], name = attribute.name.toLowerCase();

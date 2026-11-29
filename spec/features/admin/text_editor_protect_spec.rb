@@ -203,6 +203,16 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       .to eq('<div data-ephox-embed-iri="/x"><video><% x %><source src="&lt;% url %&gt;"></video></div>')
   end
 
+  # The serializer reads the content of a video as text, and keeps each attribute there.
+  it 'adds no internal attribute to a style with a part in a video that the media plugin does not show' do
+    answer = through_the_text_editor(
+      %(<div data-ephox-embed-iri="/x"><video><source style="<% c %>" src="a.mp4"></video></div>)
+    )
+
+    expect(answer.delete("\n"))
+      .to eq('<div data-ephox-embed-iri="/x"><video><source style="&lt;% c %&gt;" src="a.mp4"></video></div>')
+  end
+
   # The media plugin keeps the content of a video as markup in an attribute of the preview element.
   # With media_filter_html true, the media plugin writes that markup again with its sanitizer.
   context 'with media_filter_html true' do
