@@ -1661,7 +1661,8 @@ jQuery(function(){
         // no comment for the parser, and the listener does not change it.
         // The media plugin makes the content of a video, an audio and an object raw text for the
         // editor. A browser reads a comment there. For this reason, the parser of the listener gets a
-        // schema without the changes of the plugins.
+        // schema without the changes of the plugins. That schema ends a script with script_end, as
+        // the schema of the editor does.
         // The listener runs before page_break_separators_kept. Thus a page break separator in such a
         // comment is part of the protected part, and comes back as it was written.
         // TinyMCE writes the matches after the listener, also in the protected part. escape() keeps
@@ -1726,10 +1727,14 @@ jQuery(function(){
                     copy = copy.replace(pattern, function(part){ return marker(parts.push(as_written(part)) - 1); });
                 });
                 if(!parts.length) return;
+                if(!schema){
+                    schema = new tinymce.html.Schema(editor.settings);
+                    schema.getSpecialElements().script = script_end;
+                }
                 new tinymce.html.SaxParser({
                     validate: editor.settings.validate, allow_conditional_comments: true,
                     comment: function(text){ if(text.indexOf(prefix) !== -1) comments.push(text); }
-                }, schema = schema || new tinymce.html.Schema(editor.settings)).parse(copy);
+                }, schema).parse(copy);
                 if(!comments.length) return;
                 var in_browser = browser_comments(e.content), content = "", at = 0;
                 for(var i = 0; i < comments.length; i++){

@@ -426,6 +426,15 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content)).to eq(content)
     end
 
+    # In the text of a script, "<!--<script>" starts a second script, and a browser ends the script at
+    # the next closing tag after the first. The comment in that script has the text of the comment
+    # after the script.
+    it 'gives back a comment after a script that a browser ends at its second closing tag as it was written' do
+      content = '<script><!--<script></script><!-- <% x %> --></script><!-- <% x %> --><p>b</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
     it 'gives back a comment in an attribute value with the encoding of an attribute value' do
       answer = through_the_text_editor('<p title="<!-- <% x %> -->">a</p>')
 
