@@ -434,6 +434,28 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
+    # A browser reads the text from "<?" to the next ">" as one comment. A "<!--" in that text starts
+    # no comment.
+    context 'with a match that holds a "<!--" after "<?"' do
+      before do
+        set_up_text_editors(%w[php],
+                            'cama_get_tinymce_settings({selector: selector, protect: [/<\\?php[\\s\\S]*?\\?>/g]})')
+      end
+
+      it 'gives back a comment with a match after that match as it was written' do
+        content = '<p><?php echo "<!--"; ?></p><!-- n <?php x ?> --><p>b</p>'
+
+        expect(through_the_text_editor(content, id: 'php').delete("\n")).to eq(content)
+      end
+
+      # The first ">" of the match ends the comment of the "<?". The second "<!--" then starts a comment.
+      it 'gives back a comment that starts at the second "<!--" of the match as it was written' do
+        content = '<p><?php echo "<!-- a > b <!-- c"; ?> d --> e</p><p>f</p>'
+
+        expect(through_the_text_editor(content, id: 'php').delete("\n")).to eq(content)
+      end
+    end
+
     # insertContent gives the content to the listeners with the selection flag. TinyMCE adds the caret
     # after the content before its parser reads it.
     it 'gives back a comment that insertContent adds as it was written' do
