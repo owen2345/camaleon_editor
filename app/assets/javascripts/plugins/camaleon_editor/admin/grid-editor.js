@@ -1653,12 +1653,15 @@ jQuery(function(){
         // A marker takes the place of a match of the protect setting in a copy of the content. It has
         // only letters: the prefix, the number of the match in letters, and "z". Thus a marker cannot
         // end a comment or a tag. The prefix has random letters, so that the content cannot spell it.
-        // A match of a later pattern can hold a marker. Its part then holds the earlier match.
+        // A match of a later pattern can hold a marker. Its part then holds the earlier match. A match
+        // that starts or ends in a marker stays as it is: it would break the marker, and the read would
+        // lose the earlier match.
         var match_markers = function(name){
             var prefix = "mce" + name + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "q";
             var found = new RegExp(prefix + "([a-j]+)z", "g");
             var markers = {
                 prefix: prefix,
+                found: found,
                 // Writes each marker back as its part, or as the result of write for its part.
                 as_written: function(text, parts, write){
                     return text.replace(found, function(marker, letters){
@@ -1666,10 +1669,29 @@ jQuery(function(){
                         return write ? write(part) : part;
                     });
                 },
-                // Writes each match as a marker, and adds the match to parts.
-                marked: function(content, patterns, parts){
+                // Writes each match as a marker, and adds the match to parts. The markers of others, a
+                // list of other markers in the content, also stop a match that starts or ends in them.
+                marked: function(content, patterns, parts, others){
+                    var lists = [markers].concat(others || []);
                     tinymce.each(patterns, function(pattern){
+                        // The start and the end of each marker in the content.
+                        var spans = [];
+                        tinymce.each(lists, function(list){
+                            content.replace(list.found, function(marker, letters, at){
+                                spans.push([at, at + marker.length]);
+                                return marker;
+                            });
+                        });
                         content = content.replace(pattern, function(part){
+                            // The offset of the match is the first number after the match and its groups.
+                            var start = 0;
+                            for(var a = 1; a < arguments.length; a++){
+                                if(typeof arguments[a] === "number"){ start = arguments[a]; break; }
+                            }
+                            var end = start + part.length;
+                            for(var s = 0; s < spans.length; s++){
+                                if((start > spans[s][0] && start < spans[s][1]) || (end > spans[s][0] && end < spans[s][1])) return part;
+                            }
                             var n = parts.push(markers.as_written(part, parts)) - 1;
                             return prefix + String(n).replace(/\d/g, function(digit){ return "abcdefghij".charAt(digit); }) + "z";
                         });
@@ -1704,7 +1726,7 @@ jQuery(function(){
             var hidden = match_markers("protectedhidden"), markers = match_markers("protectedmatch");
             var protect = function(content){
                 var comments = [], parts = [];
-                var marked = markers.marked(hidden.marked(content, [PROTECTED_COMMENT], comments), patterns, parts);
+                var marked = markers.marked(hidden.marked(content, [PROTECTED_COMMENT], comments), patterns, parts, [hidden]);
                 return hidden.as_written(markers.as_written(marked, parts, function(part){
                     return "<!--mce:protected " + escape(hidden.as_written(part, comments)) + "-->";
                 }), comments);
@@ -1766,7 +1788,7 @@ jQuery(function(){
                 if(typeof e.content !== "string") return;
                 var parts = [], comments = [], protect_comments = [];
                 var as_written = function(text){ return hidden.as_written(markers.as_written(text, parts), protect_comments); };
-                var copy = markers.marked(hidden.marked(e.content, [PROTECTED_COMMENT], protect_comments), patterns, parts);
+                var copy = markers.marked(hidden.marked(e.content, [PROTECTED_COMMENT], protect_comments), patterns, parts, [hidden]);
                 if(!parts.length) return;
                 if(!schema){
                     schema = new tinymce.html.Schema(editor.settings);

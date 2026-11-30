@@ -589,6 +589,17 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
       expect(after_an_undo(content, id: 'two').delete("\n")).to eq(content)
     end
+
+    # At an undo, a marker takes the place of the comment of the protect setting. A later pattern can
+    # start in the letters at the end of that marker.
+    it 'gives back a match as before the change with a later pattern that can start in a marker' do
+      set_up_text_editors(%w[two], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /[a-z]{2}@\\w+/g]})
+      JS
+      content = '<p><% x %>@foo</p>'
+
+      expect(after_an_undo(content, id: 'two').delete("\n")).to eq(content)
+    end
   end
 
   # A pattern does not find a match in the comment that an earlier pattern writes. Thus "@@x@@" stays in
@@ -604,6 +615,17 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
         expect(through_the_text_editor(content, id: 'two').delete("\n")).to eq(content)
       end
+    end
+
+    # A marker takes the place of a match, and it ends with letters. A later pattern that can start in
+    # those letters does not match there. The comment checks the listener of the comments too.
+    it 'gives back a match before a later match that can start in its marker as it was written' do
+      set_up_text_editors(%w[two], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /[a-z]{2}@\\w+/g]})
+      JS
+      content = '<p>a</p><!-- n <% y %> --><p><% x %>@foo</p>'
+
+      expect(through_the_text_editor(content, id: 'two').delete("\n")).to eq(content)
     end
   end
 
