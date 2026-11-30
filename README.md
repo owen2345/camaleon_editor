@@ -100,9 +100,10 @@ page that loads the grid editor, a match also comes back in these places:
 - In the content of a media element that the editor shows as a preview, as it was written. With
   `media_filter_html: true`, a match in an attribute value there comes back encoded.
 - In a comment, as it was written, with the whole comment. A comment can also start at a `<!--` in
-  a match, when the match does not close it. That comment comes back with the whole match. A
-  comment that nothing closes ends at the end of the content, as a browser reads it. It comes back
-  with an end: `-->`, or `--!>` after a `--!`.
+  a match, when the match does not close it. It can also start at a `<!--` whose first characters
+  end a match. Such a comment comes back with the whole match. A comment that nothing closes ends
+  at the end of the content, as a browser reads it. It comes back with an end: `-->`, or `--!>`
+  after a `--!`.
 
 A match also comes back after an undo. With more than one pattern, a pattern does not match in a
 match of an earlier pattern. A match that holds a match of an earlier pattern comes back as it was

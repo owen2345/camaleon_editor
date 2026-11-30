@@ -1833,7 +1833,8 @@ jQuery(function(){
         // protected_parts_kept can tell it from a match.
         // A browser can end a comment in a match, for example at a "-->". Thus the listener keeps a
         // comment only when DOMParser also reads that comment in the content. A comment can also start
-        // at a "<!--" in a match. Then the protected part starts with that match.
+        // at a "<!--" in a match, or at a "<!--" whose first characters end a match. Then the
+        // protected part starts with that match.
         //
         // DOMParser runs no script and loads nothing. It reads the content of a noscript element as
         // markup, but a page and the editor read it as raw text. There the filter also gives back the
@@ -1909,6 +1910,17 @@ jQuery(function(){
                 }
                 return -1;
             };
+            // A marker and the "!" and "-" characters after it, at most three. A part can end with the
+            // first characters of a "<!--", and those characters can then be the rest of that "<!--".
+            var marker_and_rest = new RegExp(markers.found.source + "([!-]{0,3})", "g");
+            // The rest of a "<!--" when the part ends with its first characters and the text after the
+            // part starts with that rest, or "".
+            var comment_start_rest = function(part, after){
+                for(var n = 3; n > 0; n--){
+                    if(part.slice(-n) === "<!--".slice(0, n) && after.indexOf("<!--".slice(n)) === 0) return "<!--".slice(n);
+                }
+                return "";
+            };
             editor.on("BeforeSetContent", function(e){
                 if(typeof e.content !== "string") return;
                 var parts = [], protect_comments = [];
@@ -1922,14 +1934,22 @@ jQuery(function(){
                 // there, and that comment ends after the match. In the copy, the marker hides that "<!--".
                 // For this reason, the copy writes such a match as the marker of its head, the "<!--" and
                 // the marker of its tail. heads gives the marker of the head for the marker of the tail.
+                // A match can also end with the first characters of a "<!--". The copy then writes the
+                // whole "<!--" after the marker of the head, and the tail is empty.
                 var heads = Object.create(null);
-                copy = copy.replace(markers.found, function(marker, letters, at){
-                    var part = markers.as_written(marker, parts);
-                    var start = open_comment(function(){ return markers.as_written(copy.slice(0, at), parts); }, part, marker);
-                    if(start === -1) return marker;
-                    var head = markers.marker_for(parts, part.slice(0, start)), tail = markers.marker_for(parts, part.slice(start + 4));
+                copy = copy.replace(marker_and_rest, function(found, letters, after, at){
+                    var marker = found.slice(0, found.length - after.length), part = markers.as_written(marker, parts);
+                    var rest = comment_start_rest(part, after), whole = part + rest;
+                    var start = open_comment(function(){ return markers.as_written(copy.slice(0, at), parts); }, whole, marker);
+                    if(start === -1) return found;
+                    // The "<!--" of the copy holds the rest only when the comment starts at the end of the part.
+                    var in_comment = part.slice(start + 4), next = after.slice(start + 4 > part.length ? rest.length : 0);
+                    // A browser ends "<!-->" and "<!--->" at once. The marker of the tail hides that end
+                    // from DOMParser, so such a match stays one marker.
+                    if(in_comment.length < 2 && /^-?>/.test(in_comment + next + markers.as_written(copy.slice(at + found.length), parts))) return found;
+                    var head = markers.marker_for(parts, whole.slice(0, start)), tail = markers.marker_for(parts, in_comment);
                     heads[tail] = head;
-                    return head + "<!--" + tail;
+                    return head + "<!--" + tail + next;
                 });
                 var texts = browser_comments(copy).filter(function(text){ return text.search(markers.found) !== -1; });
                 if(!texts.length) return;
