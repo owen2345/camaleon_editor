@@ -660,6 +660,19 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
   end
 
+  # At the drag of a custom field, core removes its text editor. At the drop, core makes a new text
+  # editor from the settings of the removed editor.
+  it 'gives back a match in a text editor that gets the settings of a removed editor' do
+    page.execute_script(<<~JS)
+      var editor = tinymce.get('protected'), settings = editor.settings;
+      editor.remove();
+      new tinymce.Editor('protected', settings, tinymce.EditorManager).render();
+    JS
+    wait_for_text_editor("tinymce.get('protected')")
+
+    expect(through_the_text_editor('<p>a <% x %> b</p>')).to eq('<p>a <% x %> b</p>')
+  end
+
   it 'leaves the content of a text editor without the protect setting as the editor gives it' do
     set_up_text_editors(%w[unprotected], 'cama_get_tinymce_settings({selector: selector})')
     content = "<script>var a = '<!--mce:protected %3C-->';</script><p title=\"&lt;!--mce:protected %3C--&gt;\">a</p>"

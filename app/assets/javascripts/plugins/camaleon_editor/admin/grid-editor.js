@@ -1726,7 +1726,9 @@ jQuery(function(){
         // it writes each marker as the comment that TinyMCE writes.
         //
         // TinyMCE reads the setting after PostRender and adds its listener. At PostRender, the setting
-        // becomes an empty list, and the listener goes where TinyMCE adds its listener.
+        // becomes an empty list, and the listener goes where TinyMCE adds its listener. When the
+        // editor is removed, the setting gets the patterns back. Core can make a new editor from the
+        // settings of a removed editor, for example at the drop of a custom field.
         // PROTECTED_COMMENT finds the comment in each form that the markup of the editor has. Each form
         // has its own end: the part of a comment holds a "-->" of its match as "--%3E".
         // Limit: the fullpage plugin reads the empty list, and writes no match as a comment before it
@@ -1754,6 +1756,7 @@ jQuery(function(){
                     if(typeof e.content === "string") e.content = protect(e.content);
                 });
             });
+            editor.on("remove", function(){ editor.settings.protect = patterns; });
         }
 
         // The protect setting writes each match as a comment. In a comment of the content, the end of
