@@ -1546,10 +1546,12 @@ jQuery(function(){
                 // PostProcess puts back the match as it was written. A read with no_events or in the
                 // tree format gives no PostProcess. There the match goes back now, encoded while
                 // media_filter_html is true, else as it was written. A comment that
-                // protected_comments_kept keeps goes back as it was written, because the sanitizer
-                // keeps each comment as it is. When that comment starts in a match, the text before
-                // the first "<!--" whose comment ends the part goes back encoded, as each match there.
-                // Otherwise the sanitizer reads the markup of that text as markup.
+                // protected_comments_kept keeps goes back as it was written, and the sanitizer keeps
+                // its text. The sanitizer writes the end of each comment as "-->", also an end
+                // "--!>". It reads no comment in "<!-->", and writes that text encoded. When a kept
+                // comment starts in a match, the text before the first "<!--" whose comment ends the
+                // part goes back encoded, as each match there. Otherwise the sanitizer reads the
+                // markup of that text as markup.
                 // With media_filter_html false, the markup is the content as it was written. There
                 // the comment in an attribute value has no "&lt;" and "&gt;", so the match goes back
                 // as it was written, as in text.
