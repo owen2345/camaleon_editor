@@ -1692,9 +1692,10 @@ jQuery(function(){
                 // Writes each match as a marker, and adds the match to parts. The markers of others, a
                 // list of other markers in the content, also stop a match that starts or ends in them.
                 // The search finds the matches as replace() finds them. A pattern without the "g" flag,
-                // or a string, gives its first match only, unless every is true. A match in a comment
-                // that protected_comments_kept keeps does not count, because that comment is hidden.
-                // Thus the first match can be a match after that comment.
+                // or a string, gives its first match only, unless every is true. A match in the
+                // protected part of a comment that protected_comments_kept keeps does not count,
+                // because that part is hidden. That is also a match that starts the comment. Thus the
+                // first match can be a match after that comment.
                 marked: function(content, patterns, parts, others, every){
                     var lists = [markers].concat(others || []);
                     tinymce.each(patterns, function(pattern){
