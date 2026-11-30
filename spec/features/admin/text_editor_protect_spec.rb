@@ -304,18 +304,20 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
 
     # The protected part of a comment that starts in a match starts with that match, not with "<!--".
-    # At a read with no_events, the sanitizer of the media plugin encodes that match, as it encodes
-    # each match there. The comment stays a comment.
+    # At a read with no_events, that match goes back encoded, as each match there, also a tag in it.
+    # The comment stays a comment.
     it 'gives back a comment that starts in a part in a video with the part encoded at a read with no_events' do
-      answer = page.evaluate_script(<<~JS)
-        (function(){
+      markup = %(<p><video><source src="a.mp4"><% "<b onclick='y'>" <!-- z %> --></video></p>)
+      answer = page.evaluate_script(<<~JS, markup)
+        (function(markup){
           var editor = tinymce.get('filtered');
-          editor.setContent('<p><video><source src="a.mp4"><% x <!-- y %> --></video></p>');
+          editor.setContent(markup);
           return editor.getContent({no_events: true});
-        })()
+        })(arguments[0])
       JS
 
-      expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4" />&lt;% x <!-- y %> --></video></p>')
+      expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4" />' \
+                           "&lt;% \"&lt;b onclick='y'&gt;\" <!-- z %> --></video></p>")
     end
   end
 

@@ -1420,6 +1420,19 @@ jQuery(function(){
         // protected_comments_kept writes each character of a comment that it keeps as a "%" code, also
         // each "-" of its "<!--". escape() keeps "-", so the part of a match never holds this code.
         var KEPT_COMMENT = "%2D";
+        // The start in the text of the "<!--" of the last comment, as a browser reads the text, or -1.
+        // open is true when nothing in the text closes that comment. A browser ends "<!-->" and
+        // "<!--->" at once.
+        var last_comment = function(text){
+            var last = {start: -1, open: false};
+            for(var i = text.indexOf("<!--"); i !== -1; ){
+                var end = /^-?>|--!?>/.exec(text.slice(i + 4));
+                last = {start: i, open: !end};
+                if(!end) break;
+                i = text.indexOf("<!--", i + 4 + end.index + end[0].length);
+            }
+            return last;
+        };
         // A browser writes the text of a text area or a title with "&lt;" and "&gt;", also the start
         // and the end of the comment.
         var PROTECTED_ENCODED = /&lt;!--mce:protected ([\w@*+\-.\/%]*)--&gt;/g;
@@ -1535,8 +1548,9 @@ jQuery(function(){
                 // tree format gives no PostProcess. There the match goes back now, encoded while
                 // media_filter_html is true, else as it was written. A comment that
                 // protected_comments_kept keeps goes back as it was written, because the sanitizer
-                // keeps each comment as it is. When that comment starts in a match, the sanitizer
-                // encodes the match, as it encodes each match there.
+                // keeps each comment as it is. When that comment starts in a match, the match goes
+                // back encoded, as each match there. Otherwise the sanitizer reads the markup of the
+                // match as markup.
                 // With media_filter_html false, the markup is the content as it was written. There
                 // the comment in an attribute value has no "&lt;" and "&gt;", so the match goes back
                 // as it was written, as in text.
@@ -1550,7 +1564,9 @@ jQuery(function(){
                     var in_text = function(comment, part){
                         if(later) return "<!--" + guard + part + "-->";
                         var text = unescape(part);
-                        return filter_on && part.indexOf(KEPT_COMMENT) === -1 ? encoded(text) : text;
+                        if(!filter_on) return text;
+                        var start = part.indexOf(KEPT_COMMENT) === -1 ? text.length : last_comment(text).start;
+                        return encoded(text.slice(0, start)) + text.slice(start);
                     };
                     for(var i = 0; i < nodes.length; i++){
                         attributes_put_back(nodes[i]);
@@ -1877,16 +1893,6 @@ jQuery(function(){
                 }
                 return null;
             };
-            // The start in the text of the "<!--" of a comment that nothing in the text closes, as a
-            // browser reads the text, or -1. A browser ends "<!-->" and "<!--->" at once.
-            var open_comment = function(text){
-                for(var i = text.indexOf("<!--"); i !== -1; ){
-                    var end = /^-?>|--!?>/.exec(text.slice(i + 4));
-                    if(!end) return i;
-                    i = text.indexOf("<!--", i + 4 + end.index + end[0].length);
-                }
-                return -1;
-            };
             editor.on("BeforeSetContent", function(e){
                 if(typeof e.content !== "string") return;
                 var parts = [], protect_comments = [];
@@ -1902,9 +1908,9 @@ jQuery(function(){
                 // the marker of its tail. heads gives the marker of the head for the marker of the tail.
                 var heads = Object.create(null);
                 copy = copy.replace(markers.found, function(marker){
-                    var part = markers.as_written(marker, parts), open = open_comment(part);
-                    if(open === -1) return marker;
-                    var head = markers.marker_for(parts, part.slice(0, open)), tail = markers.marker_for(parts, part.slice(open + 4));
+                    var part = markers.as_written(marker, parts), last = last_comment(part);
+                    if(!last.open) return marker;
+                    var head = markers.marker_for(parts, part.slice(0, last.start)), tail = markers.marker_for(parts, part.slice(last.start + 4));
                     heads[tail] = head;
                     return head + "<!--" + tail;
                 });
