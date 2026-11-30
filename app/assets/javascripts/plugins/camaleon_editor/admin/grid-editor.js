@@ -1819,8 +1819,6 @@ jQuery(function(){
         // markup, but a page and the editor read it as raw text. There the filter also gives back the
         // part as it was written. The listener runs before page_break_separators_kept, so a page break
         // separator in such a comment stays in it.
-        // Limit: the listener keeps no comment that nothing closes. There the first match still ends
-        // the comment, as before this listener, and comes back escaped.
         var protected_comments_kept = function(editor){
             var patterns = editor.settings.protect;
             if(!patterns) return;
@@ -1856,9 +1854,10 @@ jQuery(function(){
             // The start and the end in the copy of the comment with the text "text", or null. The first
             // marker of the text is in the copy only one time. Before that marker, the text is the copy
             // after a "<!--". A text that no "<!--" starts, for example of "<!x>", gives null. After
-            // the marker, the text is the copy up to "-->" or "--!>". At the end of the copy, "--" or
-            // "--!" also ends the comment, and the protected part then gets the ">". Otherwise a browser
-            // reads the content after the comment in the editor as part of the comment.
+            // the marker, the text is the copy up to "-->" or "--!>". A browser also ends a comment at the
+            // end of the content, after the text or after "-", "--" or "--!". There the protected part
+            // gets the rest of "-->". Otherwise a browser reads the content after the comment in the
+            // editor as part of the comment.
             var comment_in = function(copy, text){
                 var k = text.search(markers.found), before = text.slice(0, k), after = text.slice(k);
                 var at = copy.indexOf(after.match(markers.found)[0]), start = -1;
@@ -1869,8 +1868,8 @@ jQuery(function(){
                 // A CR and a LF in the copy are one LF in the text.
                 for(var end = at + after.length, last = end + after.split("\n").length - 1; end <= last; end++){
                     if(as_read(copy.slice(at, end)) !== after) continue;
-                    var closing = copy.slice(end).match(/^--!?(>|$)/);
-                    if(closing) return {start: start, end: end + closing[0].length, closed: closing[1] === ">"};
+                    var closing = copy.slice(end).match(/^(?:--!?>|--!?$|-?$)/);
+                    if(closing) return {start: start, end: end + closing[0].length, rest: {"": "-->", "-": "->", "--": ">", "--!": ">"}[closing[0]] || ""};
                 }
                 return null;
             };
@@ -1895,7 +1894,7 @@ jQuery(function(){
                 found.sort(function(a, b){ return a.start - b.start; });
                 var content = "", at = 0;
                 tinymce.each(found, function(comment){
-                    var written = as_written(copy.slice(comment.start, comment.end)) + (comment.closed ? "" : ">");
+                    var written = as_written(copy.slice(comment.start, comment.end)) + comment.rest;
                     content += copy.slice(at, comment.start) + "<!--mce:protected " + encoded(written) + "-->";
                     at = comment.end;
                 });

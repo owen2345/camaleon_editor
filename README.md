@@ -99,7 +99,8 @@ page that loads the grid editor, a match also comes back in these places:
   match cannot end the value.
 - In the content of a media element that the editor shows as a preview, as it was written. With
   `media_filter_html: true`, a match in an attribute value there comes back encoded.
-- In a comment, as it was written, with the whole comment.
+- In a comment, as it was written, with the whole comment. A comment that nothing closes ends at
+  the end of the content, as a browser reads it, and comes back with a `-->`.
 
 A match also comes back after an undo. With more than one pattern, a pattern does not match in a
 match of an earlier pattern. A match that holds a match of an earlier pattern comes back as it was
@@ -107,7 +108,6 @@ written, with that match.
 
 Limits:
 
-- In a comment that nothing closes, the first match ends the comment, and comes back escaped.
 - A browser ends `<!-->` and `<!--->` at once, and it ends a comment at a `-->` in a match. Where a
   browser and the editor find different ends of a comment, the first match can end the comment, and
   come back escaped.

@@ -414,14 +414,21 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
-    # The parser of the editor reads the content with a ">" added at the end. Without the ">", a
-    # browser reads the content that the editor adds after the comment as part of the comment.
-    %w[-- --!].each do |closing|
-      it "gives back a comment that ends the content with \"#{closing}\" with its \">\"" do
+    # A browser ends a comment that nothing closes at the end of the content. Without the rest of
+    # "-->", a browser reads the content that the editor adds after the comment as part of the comment.
+    { '' => '-->', '-' => '->', '--' => '>', '--!' => '>' }.each do |closing, rest|
+      it "gives back a comment that ends the content with \"#{closing}\" and adds \"#{rest}\"" do
         answer = through_the_text_editor("<p>a</p><!-- note <% x %> #{closing}")
 
-        expect(answer.delete("\n")).to eq("<p>a</p><!-- note <% x %> #{closing}>")
+        expect(answer.delete("\n")).to eq("<p>a</p><!-- note <% x %> #{closing}#{rest}")
       end
+    end
+
+    # A browser reads the content that follows a comment that nothing closes as part of that comment.
+    it 'gives back a comment that nothing closes with the markup after it as it was written' do
+      answer = through_the_text_editor('<p>a</p><!-- note <% x %><p>b</p>')
+
+      expect(answer.delete("\n")).to eq('<p>a</p><!-- note <% x %><p>b</p>-->')
     end
 
     # A browser reads a CR and a LF in a comment as one LF.
