@@ -1676,10 +1676,10 @@ jQuery(function(){
                 // Writes each match as a marker, and adds the match to parts. The markers of others, a
                 // list of other markers in the content, also stop a match that starts or ends in them.
                 // The search finds the matches as replace() finds them. A pattern without the "g" flag,
-                // or a string, gives its first match only. A match in a comment that
-                // protected_comments_kept keeps does not count, because that comment is hidden. Thus
-                // the first match can be a match after that comment.
-                marked: function(content, patterns, parts, others){
+                // or a string, gives its first match only, unless every is true. A match in a comment
+                // that protected_comments_kept keeps does not count, because that comment is hidden.
+                // Thus the first match can be a match after that comment.
+                marked: function(content, patterns, parts, others, every){
                     var lists = [markers].concat(others || []);
                     tinymce.each(patterns, function(pattern){
                         // The start and the end of each marker in the content.
@@ -1701,7 +1701,7 @@ jQuery(function(){
                         var search = regex ?
                             new RegExp(pattern.source, pattern.flags.indexOf("g") === -1 ? pattern.flags + "g" : pattern.flags) :
                             new RegExp(String(pattern).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"), "g");
-                        var first_only = !regex || !pattern.global, written = "", last = 0, match;
+                        var first_only = !every && (!regex || !pattern.global), written = "", last = 0, match;
                         // After an empty match, or a match that cuts a marker, the search goes on at the
                         // next character. With the "u" or the "v" flag, a character can be two code units.
                         // A search from the second unit starts again at the first, and finds the same match.
@@ -1891,7 +1891,10 @@ jQuery(function(){
                 if(typeof e.content !== "string") return;
                 var parts = [], protect_comments = [];
                 var as_written = function(text){ return hidden.as_written(markers.as_written(text, parts), protect_comments); };
-                var copy = markers.marked(hidden.marked(e.content, [PROTECTED_COMMENT], protect_comments), patterns, parts, [hidden]);
+                // The copy marks each match, also each match after the first of a string or of a pattern
+                // without the "g" flag. Otherwise matches_protected_once skips the first match in a kept
+                // comment, and writes the next match in a comment that this listener did not keep.
+                var copy = markers.marked(hidden.marked(e.content, [PROTECTED_COMMENT], protect_comments), patterns, parts, [hidden], true);
                 if(!parts.length) return;
                 // A match can hold a "<!--" that the match does not close. A browser then starts a comment
                 // there, and that comment ends after the match. In the copy, the marker hides that "<!--".

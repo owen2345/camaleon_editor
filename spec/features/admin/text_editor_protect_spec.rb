@@ -792,6 +792,17 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor('<p><% x %> <% y %></p>', id: 'first').delete("\n"))
         .to eq('<p><% x %> &lt;% y %&gt;</p>')
     end
+
+    # The first match is in the first comment, and the editor keeps that comment. The next match is in
+    # the second comment.
+    ['[/<%[\\s\\S]*?%>/]', '["<% x %>"]'].each do |patterns|
+      it "gives back two comments with a match as they were written with protect: #{patterns}" do
+        set_up_text_editors(%w[first], "cama_get_tinymce_settings({selector: selector, protect: #{patterns}})")
+        content = '<!-- a <% x %> --><!-- b <% x %> --><p>c</p>'
+
+        expect(through_the_text_editor(content, id: 'first').delete("\n")).to eq(content)
+      end
+    end
   end
 
   # At the drag of a custom field, core removes its text editor. At the drop, core makes a new text
