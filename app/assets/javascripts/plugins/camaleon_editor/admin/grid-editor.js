@@ -1698,13 +1698,19 @@ jQuery(function(){
                             new RegExp(pattern.source, pattern.flags.indexOf("g") === -1 ? pattern.flags + "g" : pattern.flags) :
                             new RegExp(String(pattern).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"), "g");
                         var first_only = !regex || !pattern.global, written = "", last = 0, match;
+                        // After an empty match, or a match that cuts a marker, the search goes on at the
+                        // next character. With the "u" or the "v" flag, a character can be two code units.
+                        // A search from the second unit starts again at the first, and finds the same match.
+                        var two_units = regex && /[uv]/.test(search.flags);
+                        var next = function(at){
+                            var code = content.charCodeAt(at);
+                            return two_units && code >= 0xD800 && code <= 0xDBFF && (content.charCodeAt(at + 1) & 0xFC00) === 0xDC00 ? at + 2 : at + 1;
+                        };
                         while((match = search.exec(content))){
                             var start = match.index, end = start + match[0].length;
-                            // After an empty match, or a match that cuts a marker, the search goes on at the
-                            // next character.
-                            if(end === start) search.lastIndex = start + 1;
+                            if(end === start) search.lastIndex = next(start);
                             if(cuts(start, end)){
-                                search.lastIndex = start + 1;
+                                search.lastIndex = next(start);
                                 continue;
                             }
                             var n = parts.push(markers.as_written(match[0], parts)) - 1;

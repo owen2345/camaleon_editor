@@ -673,6 +673,19 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content, id: 'two').delete("\n")).to eq(content)
     end
 
+    # With the "u" flag, an emoji is one character of two code units. The later pattern starts at the
+    # first emoji and ends in a marker. Its search goes on after that emoji, and finds the match at the
+    # second emoji.
+    it 'gives back the matches as they were written when a later pattern with the "u" flag cuts a marker at an emoji' do
+      set_up_text_editors(%w[two], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, new RegExp(String.fromCodePoint(0x1F600) + '(?:[a-z]{2}|<[^>]*>)', 'gu')]})
+      JS
+      emoji = 0x1F600.chr(Encoding::UTF_8)
+      content = "<p>#{emoji}<% x %> #{emoji}<x-y></p>"
+
+      expect(through_the_text_editor(content, id: 'two').delete("\n")).to eq(content)
+    end
+
     # In the text of a paragraph, the form of the protect comment with "&lt;" and "&gt;" is text of the
     # content.
     it 'gives back that form of the protect comment in a paragraph that a later match holds as it was written' do
