@@ -478,6 +478,27 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(answer.delete("\n")).to eq('<p><template><!-- note <% x %> --></template></p>')
     end
 
+    # In an svg, a browser reads the content of a title or a style as markup, and a comment there is a
+    # comment. The editor reads that content as raw text.
+    %w[title style].each do |name|
+      it "gives back a comment with a part in the #{name} of an svg as it was written" do
+        set_up_text_editors(%w[drawings], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], extended_valid_elements: 'svg[*]'})
+        JS
+        content = "<p><svg><#{name}><!-- n <% x %> --></#{name}></svg></p>"
+
+        expect(through_the_text_editor(content, id: 'drawings').delete("\n")).to eq(content)
+      end
+    end
+
+    # DOMParser reads the content of a noscript element as markup. A page and the editor read it as raw
+    # text.
+    it 'gives back a comment with a part in a noscript element as it was written' do
+      content = '<noscript><!-- n <% x %> --></noscript><p>b</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
     it 'gives back a comment in an attribute value with the encoding of an attribute value' do
       answer = through_the_text_editor('<p title="<!-- <% x %> -->">a</p>')
 

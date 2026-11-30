@@ -1807,17 +1807,20 @@ jQuery(function(){
         // comment with a match as one protected part, before matches_protected_once writes the
         // matches. TinyMCE gives back that part as it was written.
         //
-        // The listener finds the comments as the parser of the editor reads them, in a copy where
-        // each match is a marker. The parser gets a schema without the changes of the plugins,
-        // because a browser reads a comment in the content of a media element. The protected part
-        // writes each character as a "%" code, so that protected_parts_kept can tell it from a match.
-        // A browser can end a comment at another place than the parser. Thus the listener keeps a
-        // comment only when DOMParser reads the same comment.
+        // The listener finds the comments as a browser reads them: DOMParser reads a copy where each
+        // match is a marker. Thus a comment counts also where the editor reads raw text, for example
+        // in the title or the style of an svg. There a filter of protected_parts_kept gives back the
+        // part as it was written. The protected part writes each character as a "%" code, so that
+        // protected_parts_kept can tell it from a match.
+        // A browser can end a comment in a match, for example at a "-->". Thus the listener keeps a
+        // comment only when DOMParser also reads that comment in the content.
         //
-        // DOMParser runs no script and loads nothing. The listener runs before
-        // page_break_separators_kept, so a page break separator in such a comment stays in it.
-        // Limit: a comment that nothing closes is no comment for the parser. There the first match
-        // still ends the comment, as before this listener, and comes back escaped.
+        // DOMParser runs no script and loads nothing. It reads the content of a noscript element as
+        // markup, but a page and the editor read it as raw text. There the filter also gives back the
+        // part as it was written. The listener runs before page_break_separators_kept, so a page break
+        // separator in such a comment stays in it.
+        // Limit: the listener keeps no comment that nothing closes. There the first match still ends
+        // the comment, as before this listener, and comes back escaped.
         var protected_comments_kept = function(editor){
             var patterns = editor.settings.protect;
             if(!patterns) return;
@@ -1828,13 +1831,16 @@ jQuery(function(){
                     return code.length > 2 ? "%u" + ("000" + code).slice(-4) : "%" + ("0" + code).slice(-2);
                 });
             };
-            // The number of comments of each text, as a browser reads the content. The content of a
-            // template element is not in the tree of the document, so the walk goes through it too.
+            // A browser reads a CR, or a CR and a LF, as one LF. It reads a NUL in a comment as the
+            // replacement character (U+FFFD).
+            var as_read = function(text){ return text.replace(/\r\n?/g, "\n").replace(/\0/g, String.fromCharCode(0xFFFD)); };
+            // The texts of the comments, as a browser reads the content. The content of a template
+            // element is not in the tree of the document, so the walk goes through it too.
             var browser_comments = function(content){
-                var texts = Object.create(null);
+                var texts = [];
                 var walk = function(node){
                     for(var child = node.firstChild; child; child = child.nextSibling){
-                        if(child.nodeType === 8) texts[child.data] = (texts[child.data] || 0) + 1;
+                        if(child.nodeType === 8) texts.push(child.data);
                         if(child.nodeName === "TEMPLATE" && child.content) walk(child.content);
                         walk(child);
                     }
@@ -1842,51 +1848,57 @@ jQuery(function(){
                 walk(new DOMParser().parseFromString(content, "text/html"));
                 return texts;
             };
-            // The listener makes the schema at its first run, when the settings are final.
-            var schema = null;
             // The copy also hides each comment of the protect setting, for example after an undo. Such a
             // comment holds a match, but it is no comment of the content. A match that cuts a hidden marker
             // does not count, as in matches_protected_once. Here no spec can show it: as_written puts back
             // the hidden markers last, and thus joins a cut hidden marker again.
             var markers = match_markers("protectedcomment"), hidden = match_markers("protectedcommenthidden");
+            // The start and the end in the copy of the comment with the text "text", or null. The first
+            // marker of the text is in the copy only one time. Before that marker, the text is the copy
+            // after a "<!--". A text that no "<!--" starts, for example of "<!x>", gives null. After
+            // the marker, the text is the copy up to "-->" or "--!>". At the end of the copy, "--" or
+            // "--!" also ends the comment, and the protected part then gets the ">". Otherwise a browser
+            // reads the content after the comment in the editor as part of the comment.
+            var comment_in = function(copy, text){
+                var k = text.search(markers.found), before = text.slice(0, k), after = text.slice(k);
+                var at = copy.indexOf(after.match(markers.found)[0]), start = -1;
+                for(var s = at < 4 ? -1 : copy.lastIndexOf("<!--", at - 4); s >= 0; s = s > 0 ? copy.lastIndexOf("<!--", s - 1) : -1){
+                    if(as_read(copy.slice(s + 4, at)) === before){ start = s; break; }
+                }
+                if(start === -1) return null;
+                // A CR and a LF in the copy are one LF in the text.
+                for(var end = at + after.length, last = end + after.split("\n").length - 1; end <= last; end++){
+                    if(as_read(copy.slice(at, end)) !== after) continue;
+                    var closing = copy.slice(end).match(/^--!?(>|$)/);
+                    if(closing) return {start: start, end: end + closing[0].length, closed: closing[1] === ">"};
+                }
+                return null;
+            };
             editor.on("BeforeSetContent", function(e){
                 if(typeof e.content !== "string") return;
-                var parts = [], comments = [], protect_comments = [];
+                var parts = [], protect_comments = [];
                 var as_written = function(text){ return hidden.as_written(markers.as_written(text, parts), protect_comments); };
                 var copy = markers.marked(hidden.marked(e.content, [PROTECTED_COMMENT], protect_comments), patterns, parts, [hidden]);
                 if(!parts.length) return;
-                if(!schema){
-                    schema = new tinymce.html.Schema(editor.settings);
-                    schema.getSpecialElements().script = script_end;
-                }
-                new tinymce.html.SaxParser({
-                    validate: editor.settings.validate, allow_conditional_comments: true,
-                    comment: function(text){ if(text.indexOf(markers.prefix) !== -1) comments.push(text); }
-                }, schema).parse(copy);
-                if(!comments.length) return;
-                var in_browser = browser_comments(e.content), content = "", at = 0;
-                for(var i = 0; i < comments.length; i++){
-                    var text = comments[i];
-                    // A browser reads a CR, or a CR and a LF, as one LF. It reads a NUL in a comment
-                    // as the replacement character (U+FFFD).
-                    var data = as_written(text).replace(/\r\n?/g, "\n").replace(/\0/g, String.fromCharCode(0xFFFD));
-                    if(!in_browser[data]) continue;
-                    // The marker is in the copy only one time, so the search finds the comment.
-                    // The parser adds a space before a comment text that starts with ">". A browser
-                    // ends such a comment ("<!-->") at once, and the search finds no comment.
-                    var start = copy.indexOf("<!--" + text, at);
-                    if(start === -1) continue;
-                    // The parser reads the copy with a ">" added at the end. Thus a comment at the end
-                    // can end with "--" or "--!". The protected part then gets the ">". Otherwise a
-                    // browser reads the content after the comment in the editor as part of the comment.
-                    var end = start + 4 + text.length;
-                    var closing = copy.substr(end).match(/^--!?>?/)[0];
-                    end += closing.length;
-                    var written = as_written(copy.slice(start, end)) + (/>$/.test(closing) ? "" : ">");
-                    in_browser[data]--;
-                    content += copy.slice(at, start) + "<!--mce:protected " + encoded(written) + "-->";
-                    at = end;
-                }
+                var texts = browser_comments(copy).filter(function(text){ return text.search(markers.found) !== -1; });
+                if(!texts.length) return;
+                // The number of comments of each text in the content.
+                var in_content = Object.create(null), found = [];
+                tinymce.each(browser_comments(e.content), function(text){ in_content[text] = (in_content[text] || 0) + 1; });
+                tinymce.each(texts, function(text){
+                    var data = as_read(as_written(text)), comment = in_content[data] ? comment_in(copy, text) : null;
+                    if(!comment) return;
+                    in_content[data]--;
+                    found.push(comment);
+                });
+                // The comments in the order of the copy.
+                found.sort(function(a, b){ return a.start - b.start; });
+                var content = "", at = 0;
+                tinymce.each(found, function(comment){
+                    var written = as_written(copy.slice(comment.start, comment.end)) + (comment.closed ? "" : ">");
+                    content += copy.slice(at, comment.start) + "<!--mce:protected " + encoded(written) + "-->";
+                    at = comment.end;
+                });
                 e.content = as_written(content + copy.slice(at));
             });
         }
