@@ -122,6 +122,9 @@ Limits:
 - With `media_filter_html: true`, the media plugin writes each style attribute of media content
   again. A match that is a whole declaration then comes back as the escaped comment, and a match
   in a color value comes back in lowercase.
+- With `media_filter_html: true`, a read with `no_events` gives back a match in the text of media
+  content encoded, for example `&lt;% x %&gt;`. That read has no `PostProcess` event, and the media
+  plugin encodes the text after the filters of the grid editor. A comment there stays a comment.
 
 ### Permissions for a save
 
