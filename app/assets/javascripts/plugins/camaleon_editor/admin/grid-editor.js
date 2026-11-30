@@ -1746,7 +1746,8 @@ jQuery(function(){
             var patterns = editor.settings.protect;
             if(!patterns) return;
             var hidden = match_markers("protectedhidden"), markers = match_markers("protectedmatch");
-            // The match of a hidden comment in text, in an attribute value or in the text of a text area.
+            // The match of a hidden comment in text, in an attribute value, or in the text of a text area
+            // or a title.
             var matched = function(comment){
                 return comment.replace(PROTECTED_EITHER, function(found, part, encoded_part){
                     return unescape(part === undefined ? encoded_part : part);
