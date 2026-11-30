@@ -618,7 +618,8 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
 
     # A marker takes the place of a match, and it ends with letters. A later pattern that can start in
-    # those letters does not match there. The comment checks the listener of the comments too.
+    # those letters does not match there. The HTML comment of the content checks the listener of the
+    # comments too.
     it 'gives back a match before a later match that can start in its marker as it was written' do
       set_up_text_editors(%w[two], <<~JS)
         cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /[a-z]{2}@\\w+/g]})
