@@ -484,8 +484,8 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(answer).to eq('<p title="&lt;!-- &lt;% x %&gt; --&gt;">a</p>')
     end
 
-    # escape() keeps letters, digits and "@*_+-./". TinyMCE writes the matches after the plugin, and
-    # a pattern of only such characters can then match in the protected part.
+    # escape() keeps letters, digits and "@*_+-./". The protect setting writes the matches after the
+    # listener of the comments, and a pattern of only such characters must not match in the protected part.
     it 'gives back a comment with a match of only the characters that escape() keeps as it was written' do
       set_up_text_editors(%w[letters], 'cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+@@/g]})')
       content = '<p>a</p><!-- note @@name@@ --><p>b</p>'
@@ -502,7 +502,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
   end
 
   # An undo writes the markup of the editor again in the raw format. There each match is already the
-  # comment of the protect setting, and TinyMCE writes the matches again.
+  # comment of the protect setting, and the patterns run again.
   context 'with an undo' do
     # The content that the text editor with the field id `id` returns after it gets the markup, gets a
     # new paragraph and undoes that change.
@@ -527,8 +527,8 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(answer.delete("\n")).to eq('<p>a <% x %> b</p><p title="&lt;% y %&gt;">t</p><!-- note <% z %> -->')
     end
 
-    # escape() keeps letters, digits and "@*_+-./". A pattern of only such characters matches again in
-    # the comment of the protect setting.
+    # escape() keeps letters, digits and "@*_+-./". A pattern of only such characters can match again
+    # in the comment of the protect setting.
     [
       '<p>a @@name@@ b</p>',
       '<p title="x @@name@@">a</p>',
@@ -562,6 +562,39 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
       expect(answer)
         .to eq('<p><video width="300" height="150"><source src="a.mp4" title="@@name@@" />@@name@@</video></p>')
+    end
+
+    # A pattern that finds comments also finds the comment of the protect setting.
+    it 'gives back a comment as before the change with a pattern that finds comments' do
+      set_up_text_editors(%w[comments],
+                          'cama_get_tinymce_settings({selector: selector, protect: [/<!--[\\s\\S]*?-->/g]})')
+      content = '<p>a</p><!-- c --><p>b</p>'
+
+      expect(after_an_undo(content, id: 'comments').delete("\n")).to eq(content)
+    end
+
+    it 'gives back a match in a match of an earlier pattern as before the change' do
+      set_up_text_editors(%w[two],
+                          'cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /@@\\w+@@/g]})')
+      content = '<p><% t("@@x@@") %> @@y@@</p>'
+
+      expect(after_an_undo(content, id: 'two').delete("\n")).to eq(content)
+    end
+  end
+
+  # A pattern does not find a match in the comment that an earlier pattern writes. Thus "@@x@@" stays in
+  # the match of "<% %>", in each order of the patterns.
+  context 'with two patterns' do
+    [
+      '[/<%[\\s\\S]*?%>/g, /@@\\w+@@/g]',
+      '[/@@\\w+@@/g, /<%[\\s\\S]*?%>/g]'
+    ].each do |patterns|
+      it "gives back a match in a match of another pattern as it was written with protect: #{patterns}" do
+        set_up_text_editors(%w[two], "cama_get_tinymce_settings({selector: selector, protect: #{patterns}})")
+        content = '<p><% t("@@x@@") %> @@y@@</p>'
+
+        expect(through_the_text_editor(content, id: 'two').delete("\n")).to eq(content)
+      end
     end
   end
 

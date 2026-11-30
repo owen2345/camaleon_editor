@@ -101,8 +101,8 @@ page that loads the grid editor, a match also comes back in these places:
   `media_filter_html: true`, a match in an attribute value there comes back encoded.
 - In a comment, as it was written, with the whole comment.
 
-A match also comes back after an undo, also for a pattern of only the characters that `escape()`
-keeps: letters, digits and `@*_+-./`.
+A match also comes back after an undo. With more than one pattern, a pattern does not match in a
+match of an earlier pattern.
 
 Limits:
 
@@ -110,6 +110,8 @@ Limits:
 - A browser ends `<!-->` and `<!--->` at once, and it ends a comment at a `-->` in a match. Where a
   browser and the editor find different ends of a comment, the first match can end the comment, and
   come back escaped.
+- The grid editor writes the matches in place of TinyMCE, and gives the editor an empty `protect`
+  list. The fullpage plugin of TinyMCE then keeps no match in the head of the page.
 - A style change in the editor, for example an alignment, loses a match in that style attribute.
 - With `media_filter_html: true`, the media plugin writes each style attribute of media content
   again. A match that is a whole declaration then comes back as the escaped comment, and a match

@@ -6,9 +6,9 @@
 
 On a page that gives a text editor the `protect` setting, a comment with a match no longer loses the match at a save. A `-->` no longer shows as text after it. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
 
-### Fix: an undo keeps each match of the protect setting
+### Fix: the protect setting writes each match one time
 
-With a `protect` pattern of only letters, digits and `@*_+-./`, for example `/@@\w+@@/g`, an undo no longer breaks a match. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+An undo no longer breaks a match. With more than one `protect` pattern, a pattern no longer matches in a match of an earlier pattern. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
 
 ### Fix: a text editor gives back each part that the protect setting keeps
 

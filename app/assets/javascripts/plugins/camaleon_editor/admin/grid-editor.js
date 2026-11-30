@@ -1659,9 +1659,11 @@ jQuery(function(){
             var found = new RegExp(prefix + "([a-j]+)z", "g");
             var markers = {
                 prefix: prefix,
-                as_written: function(text, parts){
+                // Writes each marker back as its part, or as the result of write for its part.
+                as_written: function(text, parts, write){
                     return text.replace(found, function(marker, letters){
-                        return parts[Number(letters.replace(/[a-j]/g, function(letter){ return "abcdefghij".indexOf(letter); }))];
+                        var part = parts[Number(letters.replace(/[a-j]/g, function(letter){ return "abcdefghij".indexOf(letter); }))];
+                        return write ? write(part) : part;
                     });
                 },
                 // Writes each match as a marker, and adds the match to parts.
@@ -1678,46 +1680,54 @@ jQuery(function(){
             return markers;
         };
 
-        // An undo writes the markup of the editor again with the raw format, and TinyMCE writes each
-        // match again. A pattern of only the characters that escape() keeps then matches again in the
-        // comment of the protect setting, and the read gives back the match broken. For this reason,
-        // the listener writes each match in such a comment as a marker, and a second listener puts it
-        // back after TinyMCE. A match outside such a comment stays, so TinyMCE writes a new match.
+        // TinyMCE runs each pattern of the protect setting over the whole content. A pattern can then
+        // match in the comment that an earlier pattern wrote, and the read gives back the match broken.
+        // An undo writes the markup of the editor again, with the comments, and the patterns run again.
+        // For this reason, the listener writes the comments in place of TinyMCE. It hides each comment
+        // of the protect setting, and writes each match as a marker, one pattern after the other. Then
+        // it writes each marker as the comment that TinyMCE writes.
         //
-        // TinyMCE adds its listener after PreInit, so the second listener is added at init.
-        // PROTECTED_PART finds the comment in each form that the markup of the editor has. Each form
-        // has its own ends: the part of a comment holds a "-->" of its match as "--%3E". The listener
-        // runs before protected_comments_kept, so that listener finds no match in such a comment.
-        var PROTECTED_PART = /mce:protected [\w@*+\-.\/%]*?(?=--(?:>|&gt;))|mce%3Aprotected%20[\w@*+\-.\/%]*?(?=--(?:%3E|%26gt%3B))/g;
+        // TinyMCE reads the setting after PostRender and adds its listener. At PostRender, the setting
+        // becomes an empty list, and the listener goes where TinyMCE adds its listener.
+        // PROTECTED_COMMENT finds the comment in each form that the markup of the editor has. Each form
+        // has its own end: the part of a comment holds a "-->" of its match as "--%3E".
+        // Limit: the fullpage plugin reads the empty list, and keeps no match in the head.
+        var PROTECTED_COMMENT = new RegExp([
+            "<!--mce:protected [\\w@*+\\-.\\/%]*?-->",
+            "&lt;!--mce:protected [\\w@*+\\-.\\/%]*?--&gt;",
+            "%3C%21--mce%3Aprotected%20[\\w@*+\\-.\\/%]*?--%3E",
+            "%26lt%3B%21--mce%3Aprotected%20[\\w@*+\\-.\\/%]*?--%26gt%3B"
+        ].join("|"), "g");
         var matches_protected_once = function(editor){
             var patterns = editor.settings.protect;
             if(!patterns) return;
-            var markers = match_markers("protectedonce"), ready = false;
-            editor.on("BeforeSetContent", function(e){
-                if(!ready || typeof e.content !== "string") return;
-                var parts = [];
-                e.content = e.content.replace(PROTECTED_PART, function(part){ return markers.marked(part, patterns, parts); });
-                if(parts.length) e.protected_once_parts = parts;
-            });
-            editor.on("init", function(){
-                ready = true;
+            var hidden = match_markers("protectedhidden"), markers = match_markers("protectedmatch");
+            var protect = function(content){
+                var comments = [], parts = [];
+                var marked = markers.marked(hidden.marked(content, [PROTECTED_COMMENT], comments), patterns, parts);
+                return hidden.as_written(markers.as_written(marked, parts, function(part){
+                    return "<!--mce:protected " + escape(hidden.as_written(part, comments)) + "-->";
+                }), comments);
+            };
+            editor.on("PostRender", function(){
+                editor.settings.protect = [];
                 editor.on("BeforeSetContent", function(e){
-                    if(e.protected_once_parts) e.content = markers.as_written(e.content, e.protected_once_parts);
+                    if(typeof e.content === "string") e.content = protect(e.content);
                 });
             });
         }
 
-        // TinyMCE writes each match of the protect setting as a comment. In a comment of the content,
-        // the end of that comment also ends the comment around it. For this reason, the listener
-        // writes each comment with a match as one protected part, before TinyMCE writes the matches.
-        // TinyMCE gives back that part as it was written.
+        // The protect setting writes each match as a comment. In a comment of the content, the end of
+        // that comment also ends the comment around it. For this reason, the listener writes each
+        // comment with a match as one protected part, before matches_protected_once writes the
+        // matches. TinyMCE gives back that part as it was written.
         //
         // The listener finds the comments as the parser of the editor reads them, in a copy where
         // each match is a marker. The parser gets a schema without the changes of the plugins,
         // because a browser reads a comment in the content of a media element. The protected part
-        // writes each character as a "%" code, so that a pattern cannot match in it again. A browser
-        // can end a comment at another place than the parser. Thus the listener keeps a comment only
-        // when DOMParser reads the same comment, and no pattern matches in the protected part.
+        // writes each character as a "%" code, so that protected_parts_kept can tell it from a match.
+        // A browser can end a comment at another place than the parser. Thus the listener keeps a
+        // comment only when DOMParser reads the same comment.
         //
         // DOMParser runs no script and loads nothing. The listener runs before
         // page_break_separators_kept, so a page break separator in such a comment stays in it.
@@ -1732,11 +1742,6 @@ jQuery(function(){
                     var code = character.charCodeAt(0).toString(16).toUpperCase();
                     return code.length > 2 ? "%u" + ("000" + code).slice(-4) : "%" + ("0" + code).slice(-2);
                 });
-            };
-            var matched_in = function(text){
-                var found = false;
-                tinymce.each(patterns, function(pattern){ if(text.search(pattern) !== -1) found = true; });
-                return found;
             };
             // The number of comments of each text, as a browser reads the content. The content of a
             // template element is not in the tree of the document, so the walk goes through it too.
@@ -1754,12 +1759,14 @@ jQuery(function(){
             };
             // The listener makes the schema at its first run, when the settings are final.
             var schema = null;
-            var markers = match_markers("protectedcomment");
+            // The copy also hides each comment of the protect setting, for example after an undo. Such a
+            // comment holds a match, but it is no comment of the content.
+            var markers = match_markers("protectedcomment"), hidden = match_markers("protectedcommenthidden");
             editor.on("BeforeSetContent", function(e){
                 if(typeof e.content !== "string") return;
-                var parts = [], comments = [];
-                var as_written = function(text){ return markers.as_written(text, parts); };
-                var copy = markers.marked(e.content, patterns, parts);
+                var parts = [], comments = [], protect_comments = [];
+                var as_written = function(text){ return hidden.as_written(markers.as_written(text, parts), protect_comments); };
+                var copy = markers.marked(hidden.marked(e.content, [PROTECTED_COMMENT], protect_comments), patterns, parts);
                 if(!parts.length) return;
                 if(!schema){
                     schema = new tinymce.html.Schema(editor.settings);
@@ -1789,10 +1796,8 @@ jQuery(function(){
                     var closing = copy.substr(end).match(/^--!?>?/)[0];
                     end += closing.length;
                     var written = as_written(copy.slice(start, end)) + (/>$/.test(closing) ? "" : ">");
-                    var kept = "<!--mce:protected " + encoded(written) + "-->";
-                    if(matched_in(kept)) continue;
                     in_browser[data]--;
-                    content += copy.slice(at, start) + kept;
+                    content += copy.slice(at, start) + "<!--mce:protected " + encoded(written) + "-->";
                     at = end;
                 }
                 e.content = as_written(content + copy.slice(at));
