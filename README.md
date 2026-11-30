@@ -126,9 +126,12 @@ Limits:
 - With `media_filter_html: true`, a read with `no_events` gives back a match in the text of media
   content encoded, for example `&lt;% x %&gt;`. That read has no `PostProcess` event, and the media
   plugin encodes the text after the filters of the grid editor. A comment with text there stays a
-  comment. The media plugin removes the empty comment `<!---->`, and it reads no empty comment in
-  `<!-->` or `<!--->`. That text comes back encoded. When a comment follows in the media content,
-  the text up to the end of that comment comes back as one comment instead.
+  comment.
+- With `media_filter_html: true`, a read with `no_events` can change an empty comment in media
+  content. The media plugin removes `<!---->`. It reads no empty comment in `<!-->` or `<!--->`,
+  and that text comes back encoded. When a comment follows in the media content, `<!--->` comes
+  back as it was written. There `<!-->` comes back as `<!-- >`, the start of a comment that ends
+  with that comment.
 
 ### Permissions for a save
 
