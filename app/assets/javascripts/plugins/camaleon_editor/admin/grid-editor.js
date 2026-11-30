@@ -1799,7 +1799,9 @@ jQuery(function(){
             // The listener makes the schema at its first run, when the settings are final.
             var schema = null;
             // The copy also hides each comment of the protect setting, for example after an undo. Such a
-            // comment holds a match, but it is no comment of the content.
+            // comment holds a match, but it is no comment of the content. A match that cuts a hidden marker
+            // does not count, as in matches_protected_once. Here no spec can show it: as_written puts back
+            // the hidden markers last, and thus joins a cut hidden marker again.
             var markers = match_markers("protectedcomment"), hidden = match_markers("protectedcommenthidden");
             editor.on("BeforeSetContent", function(e){
                 if(typeof e.content !== "string") return;
