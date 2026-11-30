@@ -1417,9 +1417,9 @@ jQuery(function(){
         // as it encodes all attribute values. Thus a quote or a "<" in the match cannot end the value
         // or add markup.
         var PROTECTED = /<!--mce:protected ([\w@*+\-.\/%]*)-->/g;
-        // protected_comments_kept writes each character of a comment that it keeps as a "%" code.
-        // escape() keeps "-", so the part of a match never starts with these codes.
-        var KEPT_COMMENT = "%3C%21%2D%2D";
+        // protected_comments_kept writes each character of a comment that it keeps as a "%" code, also
+        // each "-" of its "<!--". escape() keeps "-", so the part of a match never holds this code.
+        var KEPT_COMMENT = "%2D";
         // A browser writes the text of a text area or a title with "&lt;" and "&gt;", also the start
         // and the end of the comment.
         var PROTECTED_ENCODED = /&lt;!--mce:protected ([\w@*+\-.\/%]*)--&gt;/g;
@@ -1535,7 +1535,8 @@ jQuery(function(){
                 // tree format gives no PostProcess. There the match goes back now, encoded while
                 // media_filter_html is true, else as it was written. A comment that
                 // protected_comments_kept keeps goes back as it was written, because the sanitizer
-                // keeps each comment as it is.
+                // keeps each comment as it is. When that comment starts in a match, the sanitizer
+                // encodes the match, as it encodes each match there.
                 // With media_filter_html false, the markup is the content as it was written. There
                 // the comment in an attribute value has no "&lt;" and "&gt;", so the match goes back
                 // as it was written, as in text.
@@ -1549,7 +1550,7 @@ jQuery(function(){
                     var in_text = function(comment, part){
                         if(later) return "<!--" + guard + part + "-->";
                         var text = unescape(part);
-                        return filter_on && part.indexOf(KEPT_COMMENT) !== 0 ? encoded(text) : text;
+                        return filter_on && part.indexOf(KEPT_COMMENT) === -1 ? encoded(text) : text;
                     };
                     for(var i = 0; i < nodes.length; i++){
                         attributes_put_back(nodes[i]);
@@ -1668,6 +1669,10 @@ jQuery(function(){
                         return write ? write(part, marker) : part;
                     });
                 },
+                // Adds the part to parts, and gives its marker.
+                marker_for: function(parts, part){
+                    return prefix + String(parts.push(part) - 1).replace(/\d/g, function(digit){ return "abcdefghij".charAt(digit); }) + "z";
+                },
                 // Writes each match as a marker, and adds the match to parts. The markers of others, a
                 // list of other markers in the content, also stop a match that starts or ends in them.
                 // The search finds the matches as replace() finds them. A pattern without the "g" flag,
@@ -1712,8 +1717,7 @@ jQuery(function(){
                                 search.lastIndex = next(start);
                                 continue;
                             }
-                            var n = parts.push(markers.as_written(match[0], parts)) - 1;
-                            written += content.slice(last, start) + prefix + String(n).replace(/\d/g, function(digit){ return "abcdefghij".charAt(digit); }) + "z";
+                            written += content.slice(last, start) + markers.marker_for(parts, markers.as_written(match[0], parts));
                             last = end;
                             if(first_only) break;
                         }
@@ -1812,7 +1816,8 @@ jQuery(function(){
         // part as it was written. The protected part writes each character as a "%" code, so that
         // protected_parts_kept can tell it from a match.
         // A browser can end a comment in a match, for example at a "-->". Thus the listener keeps a
-        // comment only when DOMParser also reads that comment in the content.
+        // comment only when DOMParser also reads that comment in the content. A comment can also start
+        // at a "<!--" in a match. Then the protected part starts with that match.
         //
         // DOMParser runs no script and loads nothing. It reads the content of a noscript element as
         // markup, but a page and the editor read it as raw text. There the filter also gives back the
@@ -1872,12 +1877,34 @@ jQuery(function(){
                 }
                 return null;
             };
+            // The start in the text of the "<!--" of a comment that nothing in the text closes, as a
+            // browser reads the text, or -1. A browser ends "<!-->" and "<!--->" at once.
+            var open_comment = function(text){
+                for(var i = text.indexOf("<!--"); i !== -1; ){
+                    var end = /^-?>|--!?>/.exec(text.slice(i + 4));
+                    if(!end) return i;
+                    i = text.indexOf("<!--", i + 4 + end.index + end[0].length);
+                }
+                return -1;
+            };
             editor.on("BeforeSetContent", function(e){
                 if(typeof e.content !== "string") return;
                 var parts = [], protect_comments = [];
                 var as_written = function(text){ return hidden.as_written(markers.as_written(text, parts), protect_comments); };
                 var copy = markers.marked(hidden.marked(e.content, [PROTECTED_COMMENT], protect_comments), patterns, parts, [hidden]);
                 if(!parts.length) return;
+                // A match can hold a "<!--" that the match does not close. A browser then starts a comment
+                // there, and that comment ends after the match. In the copy, the marker hides that "<!--".
+                // For this reason, the copy writes such a match as the marker of its head, the "<!--" and
+                // the marker of its tail. heads gives the marker of the head for the marker of the tail.
+                var heads = Object.create(null);
+                copy = copy.replace(markers.found, function(marker){
+                    var part = markers.as_written(marker, parts), open = open_comment(part);
+                    if(open === -1) return marker;
+                    var head = markers.marker_for(parts, part.slice(0, open)), tail = markers.marker_for(parts, part.slice(open + 4));
+                    heads[tail] = head;
+                    return head + "<!--" + tail;
+                });
                 var texts = browser_comments(copy).filter(function(text){ return text.search(markers.found) !== -1; });
                 if(!texts.length) return;
                 // The number of comments of each text in the content.
@@ -1886,6 +1913,10 @@ jQuery(function(){
                 tinymce.each(texts, function(text){
                     var data = as_read(as_written(text)), comment = in_content[data] ? comment_in(copy, text) : null;
                     if(!comment) return;
+                    // A comment that starts at the "<!--" of a match: the protected part starts with
+                    // the match.
+                    var head = heads[text.match(markers.found)[0]];
+                    if(head && text.search(markers.found) === 0) comment.start -= head.length;
                     in_content[data]--;
                     found.push(comment);
                 });

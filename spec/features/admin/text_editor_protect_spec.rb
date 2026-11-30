@@ -296,6 +296,27 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
       expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4" /><!-- n <% x %> --></video></p>')
     end
+
+    it 'gives back a comment that starts in a part in the content of a video as it was written' do
+      answer = through_the_text_editor('<p><video><source src="a.mp4"><% x <!-- y %> --></video></p>', id: 'filtered')
+
+      expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4" /><% x <!-- y %> --></video></p>')
+    end
+
+    # The protected part of a comment that starts in a match starts with that match, not with "<!--".
+    # At a read with no_events, the sanitizer of the media plugin encodes that match, as it encodes
+    # each match there. The comment stays a comment.
+    it 'gives back a comment that starts in a part in a video with the part encoded at a read with no_events' do
+      answer = page.evaluate_script(<<~JS)
+        (function(){
+          var editor = tinymce.get('filtered');
+          editor.setContent('<p><video><source src="a.mp4"><% x <!-- y %> --></video></p>');
+          return editor.getContent({no_events: true});
+        })()
+      JS
+
+      expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4" />&lt;% x <!-- y %> --></video></p>')
+    end
   end
 
   # With media_filter_html false, the media plugin gives back the content of a video as it is.
@@ -391,6 +412,26 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
+    # A browser starts a comment at a "<!--" in a match when the match does not close that comment.
+    # The comment then ends after the match.
+    it 'gives back a comment that starts in a part as it was written' do
+      content = '<p>a <% x <!-- y %> --> b</p><p>c</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    it 'gives back a comment that starts in a part and that nothing closes, and adds "-->"' do
+      answer = through_the_text_editor('<p>a</p><% x <!-- y %><p>b</p>')
+
+      expect(answer.delete("\n")).to eq('<p>a</p><% x <!-- y %><p>b</p>-->')
+    end
+
+    it 'gives back a part that closes its own comment as it was written' do
+      content = '<p>a <% x <!-- y --> %> b</p><p>c</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
     # insertContent gives the content to the listeners with the selection flag. TinyMCE adds the caret
     # after the content before its parser reads it.
     it 'gives back a comment that insertContent adds as it was written' do
@@ -461,6 +502,13 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
     it 'gives back a comment in the text of a script as it was written' do
       content = %(<script>var a = '<!-- <% x %> -->';</script>)
+
+      expect(through_the_text_editor(content)).to eq(content)
+    end
+
+    # In the text of a script, a "<!--" in a match starts no comment.
+    it 'gives back a part with a "<!--" in the text of a script as it was written' do
+      content = %(<script>var a = '<% "<!--" %>'; // -->\n</script>)
 
       expect(through_the_text_editor(content)).to eq(content)
     end
