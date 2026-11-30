@@ -627,6 +627,17 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
       expect(through_the_text_editor(content, id: 'two').delete("\n")).to eq(content)
     end
+
+    # The search of a later pattern goes on after a start in a marker, and finds a match after the
+    # marker. Without its protect comment, the editor removes the unknown tag of that match.
+    it 'gives back a later match after a marker that the later pattern can start in as it was written' do
+      set_up_text_editors(%w[two], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /z?@<[^>]*>/g]})
+      JS
+      content = '<p><% x %>@<x-y></p>'
+
+      expect(through_the_text_editor(content, id: 'two').delete("\n")).to eq(content)
+    end
   end
 
   it 'leaves the content of a text editor without the protect setting as the editor gives it' do

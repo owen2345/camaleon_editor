@@ -1654,8 +1654,8 @@ jQuery(function(){
         // only letters: the prefix, the number of the match in letters, and "z". Thus a marker cannot
         // end a comment or a tag. The prefix has random letters, so that the content cannot spell it.
         // A match of a later pattern can hold a marker. Its part then holds the earlier match. A match
-        // that starts or ends in a marker stays as it is: it would break the marker, and the read would
-        // lose the earlier match.
+        // that starts or ends in a marker does not count: it would break the marker, and the read would
+        // lose the earlier match. The search then goes on at the next character.
         var match_markers = function(name){
             var prefix = "mce" + name + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "q";
             var found = new RegExp(prefix + "([a-j]+)z", "g");
@@ -1671,6 +1671,8 @@ jQuery(function(){
                 },
                 // Writes each match as a marker, and adds the match to parts. The markers of others, a
                 // list of other markers in the content, also stop a match that starts or ends in them.
+                // The search finds the matches as replace() finds them. A pattern without the "g" flag,
+                // or a string, gives its first match only.
                 marked: function(content, patterns, parts, others){
                     var lists = [markers].concat(others || []);
                     tinymce.each(patterns, function(pattern){
@@ -1682,19 +1684,33 @@ jQuery(function(){
                                 return marker;
                             });
                         });
-                        content = content.replace(pattern, function(part){
-                            // The offset of the match is the first number after the match and its groups.
-                            var start = 0;
-                            for(var a = 1; a < arguments.length; a++){
-                                if(typeof arguments[a] === "number"){ start = arguments[a]; break; }
-                            }
-                            var end = start + part.length;
+                        var cuts = function(start, end){
                             for(var s = 0; s < spans.length; s++){
-                                if((start > spans[s][0] && start < spans[s][1]) || (end > spans[s][0] && end < spans[s][1])) return part;
+                                if((start > spans[s][0] && start < spans[s][1]) || (end > spans[s][0] && end < spans[s][1])) return true;
                             }
-                            var n = parts.push(markers.as_written(part, parts)) - 1;
-                            return prefix + String(n).replace(/\d/g, function(digit){ return "abcdefghij".charAt(digit); }) + "z";
-                        });
+                            return false;
+                        };
+                        // A copy of the pattern with the "g" flag, so that the search can start at each character.
+                        var regex = Object.prototype.toString.call(pattern) === "[object RegExp]";
+                        var search = regex ?
+                            new RegExp(pattern.source, pattern.flags.indexOf("g") === -1 ? pattern.flags + "g" : pattern.flags) :
+                            new RegExp(String(pattern).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"), "g");
+                        var first_only = !regex || !pattern.global, written = "", last = 0, match;
+                        while((match = search.exec(content))){
+                            var start = match.index, end = start + match[0].length;
+                            // After an empty match, or a match that cuts a marker, the search goes on at the
+                            // next character.
+                            if(end === start) search.lastIndex = start + 1;
+                            if(cuts(start, end)){
+                                search.lastIndex = start + 1;
+                                continue;
+                            }
+                            var n = parts.push(markers.as_written(match[0], parts)) - 1;
+                            written += content.slice(last, start) + prefix + String(n).replace(/\d/g, function(digit){ return "abcdefghij".charAt(digit); }) + "z";
+                            last = end;
+                            if(first_only) break;
+                        }
+                        content = written + content.slice(last);
                     });
                     return content;
                 }
