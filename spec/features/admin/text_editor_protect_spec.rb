@@ -493,6 +493,15 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content, id: 'letters').delete("\n")).to eq(content)
     end
 
+    # The protected part writes each character as a "%" code. The protect setting hides that part from the
+    # patterns, so a pattern that matches "%" codes does not match in it.
+    it 'gives back a comment with a match of a pattern that matches "%" codes as it was written' do
+      set_up_text_editors(%w[codes], 'cama_get_tinymce_settings({selector: selector, protect: [/%\\w+%/g]})')
+      content = '<p>a</p><!-- note %name% --><p>b</p>'
+
+      expect(through_the_text_editor(content, id: 'codes').delete("\n")).to eq(content)
+    end
+
     it 'gives back a comment with a part in an editor without the protect setting as it was written' do
       set_up_text_editors(%w[unprotected], 'cama_get_tinymce_settings({selector: selector})')
       content = '<p>a</p><!-- note <% x %> --><p>b</p>'
