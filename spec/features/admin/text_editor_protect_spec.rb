@@ -552,9 +552,12 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
 
     # The media plugin keeps the content of a video escaped in data-mce-html. There the comment of the
-    # protect setting ends with "--%3E", and in an attribute value with "--%26gt%3B".
+    # protect setting ends with "--%3E", and in an attribute value with "--%26gt%3B". The settings of
+    # core give another default of media_filter_html in each version, so the spec sets it.
     it 'gives back a match in the content of a video as before the change with /@@\w+@@/g' do
-      set_up_text_editors(%w[letters], 'cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+@@/g]})')
+      set_up_text_editors(%w[letters], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+@@/g], media_filter_html: true})
+      JS
       answer = after_an_undo('<p><video><source src="a.mp4" title="@@name@@">@@name@@</video></p>', id: 'letters')
 
       expect(answer)
