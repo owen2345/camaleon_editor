@@ -641,6 +641,25 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
   end
 
+  # The search finds a string as it is written. It gives only the first match of a string or of a
+  # pattern without the "g" flag, as replace() does. The editor removes the unknown tag of a match
+  # without its protect comment, and escapes a "<%" there.
+  context 'with a string or a pattern without the "g" flag' do
+    it 'gives back the first match of a string as it was written' do
+      set_up_text_editors(%w[first], 'cama_get_tinymce_settings({selector: selector, protect: ["<x-y>(1)"]})')
+
+      expect(through_the_text_editor('<p><x-y>(1) <x-y>(1)</p>', id: 'first').delete("\n"))
+        .to eq('<p><x-y>(1) (1)</p>')
+    end
+
+    it 'gives back the first match of a pattern without the "g" flag as it was written' do
+      set_up_text_editors(%w[first], 'cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/]})')
+
+      expect(through_the_text_editor('<p><% x %> <% y %></p>', id: 'first').delete("\n"))
+        .to eq('<p><% x %> &lt;% y %&gt;</p>')
+    end
+  end
+
   it 'leaves the content of a text editor without the protect setting as the editor gives it' do
     set_up_text_editors(%w[unprotected], 'cama_get_tinymce_settings({selector: selector})')
     content = "<script>var a = '<!--mce:protected %3C-->';</script><p title=\"&lt;!--mce:protected %3C--&gt;\">a</p>"
