@@ -425,7 +425,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
 
     # A browser reads the content that follows a comment that nothing closes as part of that comment.
-    it 'gives back a comment that nothing closes with the markup after it as it was written' do
+    it 'gives back a comment that nothing closes with the markup after it, and adds "-->"' do
       answer = through_the_text_editor('<p>a</p><!-- note <% x %><p>b</p>')
 
       expect(answer.delete("\n")).to eq('<p>a</p><!-- note <% x %><p>b</p>-->')
