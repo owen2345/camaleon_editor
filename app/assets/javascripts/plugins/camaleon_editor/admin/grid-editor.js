@@ -1729,7 +1729,8 @@ jQuery(function(){
         // becomes an empty list, and the listener goes where TinyMCE adds its listener.
         // PROTECTED_COMMENT finds the comment in each form that the markup of the editor has. Each form
         // has its own end: the part of a comment holds a "-->" of its match as "--%3E".
-        // Limit: the fullpage plugin reads the empty list, and keeps no match in the head.
+        // Limit: the fullpage plugin reads the empty list, and writes no match as a comment before it
+        // splits the page. A match that holds "<body" or "</body" can then split it at the wrong place.
         var PROTECTED_COMMENT = new RegExp([
             "<!--mce:protected [\\w@*+\\-.\\/%]*?-->",
             "&lt;!--mce:protected [\\w@*+\\-.\\/%]*?--&gt;",

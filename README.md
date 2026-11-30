@@ -112,7 +112,10 @@ Limits:
   browser and the editor find different ends of a comment, the first match can end the comment, and
   come back escaped.
 - The grid editor writes the matches in place of TinyMCE, and gives the editor an empty `protect`
-  list. The fullpage plugin of TinyMCE then keeps no match in the head of the page.
+  list. The fullpage plugin of TinyMCE then writes no match as a comment before it splits the page
+  into its head and its body. A match in the head comes back as it was written, but an uppercase
+  tag name in it comes back in lowercase. A match that holds `<body` or `</body` can split the page
+  at the wrong place.
 - A style change in the editor, for example an alignment, loses a match in that style attribute.
 - With `media_filter_html: true`, the media plugin writes each style attribute of media content
   again. A match that is a whole declaration then comes back as the escaped comment, and a match
