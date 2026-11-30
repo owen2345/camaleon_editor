@@ -1746,32 +1746,36 @@ jQuery(function(){
             var patterns = editor.settings.protect;
             if(!patterns) return;
             var hidden = match_markers("protectedhidden"), markers = match_markers("protectedmatch");
-            // The hidden markers in the text of a text area or a title, as the parser of the editor reads
-            // the copy. The matches are not markers in this copy, so a match that holds a tag can change
+            // The hidden markers in an attribute value and in the text of a text area or a title, as the
+            // parser of the editor reads the copy. A browser writes a "<" and a ">" there as "&lt;" and
+            // "&gt;". The matches are not markers in this copy, so a match that holds a tag can change
             // that reading.
-            var in_text_of_field = function(copy){
+            var encoded_places = function(copy){
                 var found = Object.create(null), name = null;
+                var mark = function(text){ text.replace(hidden.found, function(marker){ found[marker] = true; return marker; }); };
                 new tinymce.html.SaxParser({
                     validate: editor.settings.validate,
-                    start: function(element){ name = element; },
+                    start: function(element, attributes){
+                        name = element;
+                        for(var a = 0; a < attributes.length; a++) mark(attributes[a].value);
+                    },
                     text: function(text, raw){
-                        if(!raw || (name !== "textarea" && name !== "title")) return;
-                        text.replace(hidden.found, function(marker){ found[marker] = true; return marker; });
+                        if(raw && (name === "textarea" || name === "title")) mark(text);
                     }
                 }, editor.schema).parse(copy);
                 return found;
             };
             var protect = function(content){
-                var comments = [], parts = [], fields = null;
+                var comments = [], parts = [], places = null;
                 var copy = hidden.marked(content, [PROTECTED_COMMENT], comments);
                 // The match of a hidden comment. The form with "&lt;" and "&gt;" is a comment of the
-                // protect setting only in the text of a text area or a title. Elsewhere it is text of the
-                // content, and stays as it is.
+                // protect setting only in an attribute value and in the text of a text area or a title.
+                // Elsewhere it is text of the content, and stays as it is.
                 var matched = function(comment, marker){
                     var form = PROTECTED;
                     if(comment.indexOf("&lt;") === 0){
-                        fields = fields || in_text_of_field(copy);
-                        if(!fields[marker]) return comment;
+                        places = places || encoded_places(copy);
+                        if(!places[marker]) return comment;
                         form = PROTECTED_ENCODED;
                     }
                     return comment.replace(form, function(found, part){ return unescape(part); });

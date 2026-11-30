@@ -612,6 +612,17 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         .to eq('<p><textarea class="raw"><% x %></textarea></p>')
     end
 
+    # A browser writes a "<" and a ">" in an attribute value as "&lt;" and "&gt;". There that form is the
+    # comment of the protect setting.
+    it 'gives back a match in an attribute value that a later match holds only after an undo' do
+      set_up_text_editors(%w[two], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /<p class="raw"[\\s\\S]*?<\\/p>/g]})
+      JS
+
+      expect(after_an_undo(%(<p class='raw' title="<% y %>">t</p>), id: 'two').delete("\n"))
+        .to eq('<p class="raw" title="<% y %>">t</p>')
+    end
+
     # At an undo, a marker takes the place of the comment of the protect setting. A later pattern can
     # start in the letters at the end of that marker.
     it 'gives back a match as before the change with a later pattern that can start in a marker' do
@@ -662,8 +673,8 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content, id: 'two').delete("\n")).to eq(content)
     end
 
-    # Outside the text of a text area or a title, the form of the protect comment with "&lt;" and "&gt;"
-    # is text of the content.
+    # In the text of a paragraph, the form of the protect comment with "&lt;" and "&gt;" is text of the
+    # content.
     it 'gives back that form of the protect comment in a paragraph that a later match holds as it was written' do
       set_up_text_editors(%w[two], <<~JS)
         cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /<p>a[\\s\\S]*?<\\/p>/g]})
