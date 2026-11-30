@@ -541,6 +541,15 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         expect(after_an_undo(content, id: 'letters').delete("\n")).to eq(content)
       end
     end
+
+    # The comment of the protect setting holds a "-->" of the match as "--%3E". That is not the end of
+    # the comment, and the pattern matches the escaped match again.
+    it 'gives back a match with a "-->" as before the change with a pattern that matches the escaped match' do
+      set_up_text_editors(%w[escaped], 'cama_get_tinymce_settings({selector: selector, protect: [/@@[^@]+@@/g]})')
+      content = '<p>@@a --> b@@</p>'
+
+      expect(after_an_undo(content, id: 'escaped').delete("\n")).to eq(content)
+    end
   end
 
   it 'leaves the content of a text editor without the protect setting as the editor gives it' do

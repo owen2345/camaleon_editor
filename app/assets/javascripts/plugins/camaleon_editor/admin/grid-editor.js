@@ -1685,9 +1685,10 @@ jQuery(function(){
         // back after TinyMCE. A match outside such a comment stays, so TinyMCE writes a new match.
         //
         // TinyMCE adds its listener after PreInit, so the second listener is added at init.
-        // PROTECTED_PART finds the comment in each form that the markup of the editor has. The listener
+        // PROTECTED_PART finds the comment in each form that the markup of the editor has. Each form
+        // has its own ends: the part of a comment holds a "-->" of its match as "--%3E". The listener
         // runs before protected_comments_kept, so that listener finds no match in such a comment.
-        var PROTECTED_PART = /mce(?::|%3A)protected(?: |%20)[\w@*+\-.\/%]*?(?=--(?:>|&gt;|%3E|%26gt%3B))/g;
+        var PROTECTED_PART = /mce:protected [\w@*+\-.\/%]*?(?=--(?:>|&gt;))|mce%3Aprotected%20[\w@*+\-.\/%]*?(?=--(?:%3E|%26gt%3B))/g;
         var matches_protected_once = function(editor){
             var patterns = editor.settings.protect;
             if(!patterns) return;
