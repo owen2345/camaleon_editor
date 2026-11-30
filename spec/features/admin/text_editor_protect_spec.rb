@@ -573,7 +573,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         .to eq('<p><video width="300" height="150"><source src="a.mp4" title="@@name@@" />@@name@@</video></p>')
     end
 
-    # A pattern that finds comments also finds the comment of the protect setting.
+    # A pattern that finds comments can also find the comment of the protect setting.
     it 'gives back a comment as before the change with a pattern that finds comments' do
       set_up_text_editors(%w[comments],
                           'cama_get_tinymce_settings({selector: selector, protect: [/<!--[\\s\\S]*?-->/g]})')
