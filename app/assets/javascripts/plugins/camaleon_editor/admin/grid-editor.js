@@ -1724,6 +1724,9 @@ jQuery(function(){
         // For this reason, the listener writes the comments in place of TinyMCE. It hides each comment
         // of the protect setting, and writes each match as a marker, one pattern after the other. Then
         // it writes each marker as the comment that TinyMCE writes.
+        // A match of a later pattern can hold a whole hidden comment, for example when the editor
+        // changed the markup around it. Its part then gets the match of that comment, not the comment.
+        // Otherwise the read gives back the comment, and the match is lost.
         //
         // TinyMCE reads the setting after PostRender and adds its listener. At PostRender, the setting
         // becomes an empty list, and the listener goes where TinyMCE adds its listener. When the
@@ -1743,11 +1746,17 @@ jQuery(function(){
             var patterns = editor.settings.protect;
             if(!patterns) return;
             var hidden = match_markers("protectedhidden"), markers = match_markers("protectedmatch");
+            // The match of a hidden comment in text, in an attribute value or in the text of a text area.
+            var matched = function(comment){
+                return comment.replace(PROTECTED_EITHER, function(found, part, encoded_part){
+                    return unescape(part === undefined ? encoded_part : part);
+                });
+            };
             var protect = function(content){
                 var comments = [], parts = [];
                 var marked = markers.marked(hidden.marked(content, [PROTECTED_COMMENT], comments), patterns, parts, [hidden]);
                 return hidden.as_written(markers.as_written(marked, parts, function(part){
-                    return "<!--mce:protected " + escape(hidden.as_written(part, comments)) + "-->";
+                    return "<!--mce:protected " + escape(hidden.as_written(part, comments, matched)) + "-->";
                 }), comments);
             };
             editor.on("PostRender", function(){

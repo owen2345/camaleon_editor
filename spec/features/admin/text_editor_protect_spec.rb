@@ -590,6 +590,17 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(after_an_undo(content, id: 'two').delete("\n")).to eq(content)
     end
 
+    # The editor writes the class value with double quotes. Thus at an undo, the later pattern also
+    # matches the div, and holds the comment of the earlier match.
+    it 'gives back a match in a later match that holds its comment only after an undo' do
+      set_up_text_editors(%w[two], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /<div class="raw">[\\s\\S]*?<\\/div>/g]})
+      JS
+
+      expect(after_an_undo("<div class='raw'><% x %></div>", id: 'two').delete("\n"))
+        .to eq('<div class="raw"><% x %></div>')
+    end
+
     # At an undo, a marker takes the place of the comment of the protect setting. A later pattern can
     # start in the letters at the end of that marker.
     it 'gives back a match as before the change with a later pattern that can start in a marker' do
