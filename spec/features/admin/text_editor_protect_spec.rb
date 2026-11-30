@@ -452,12 +452,33 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content, id: 'pieces').delete("\n")).to eq(content)
     end
 
-    # A browser ends "<!-->" at once, so the comment after it is a comment of its own.
-    it 'gives back a comment with a match after a "<!-->" that starts at the end of a match as it was written' do
-      set_up_text_editors(%w[pieces], 'cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+</g]})')
-      answer = through_the_text_editor('<p>x @@a<!--> y</p><!-- m @@b< --><p>c</p>', id: 'pieces')
+    # A browser ends "<!-->" and "<!--->" at once, so the comment after it is a comment of its own.
+    # The protected part is the match and that empty comment.
+    ['<', '<!', '<!-', '<!--'].product(['<!-->', '<!--->']).each do |piece, empty|
+      it "gives back a \"#{empty}\" that starts with the \"#{piece}\" at the end of a match as it was written" do
+        set_up_text_editors(%w[pieces], "cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+#{piece}/g]})")
+        content = "<p>x @@a#{empty} y</p><!-- m @@b#{piece} --><p>c</p>"
 
-      expect(answer.delete("\n")).to end_with('</p><!-- m @@b< --><p>c</p>')
+        expect(through_the_text_editor(content, id: 'pieces').delete("\n")).to eq(content)
+      end
+    end
+
+    # A match can also start with the last characters of a "<!--".
+    ['!--', '--', '-'].each do |piece|
+      it "gives back a comment whose \"<!--\" ends with the \"#{piece}\" at the start of a match as it was written" do
+        set_up_text_editors(%w[pieces],
+                            "cama_get_tinymce_settings({selector: selector, protect: [/#{piece}\\[\\w+\\]/g]})")
+        content = '<p>a <!--[x] y --> b</p><p>c</p>'
+
+        expect(through_the_text_editor(content, id: 'pieces').delete("\n")).to eq(content)
+      end
+    end
+
+    it 'gives back a comment that starts before a match and ends in it as it was written' do
+      set_up_text_editors(%w[pieces], 'cama_get_tinymce_settings({selector: selector, protect: [/--\\[\\w+\\] -->/g]})')
+      content = '<p>a <!--[x] --> b</p><p>c</p>'
+
+      expect(through_the_text_editor(content, id: 'pieces').delete("\n")).to eq(content)
     end
 
     # A browser reads the text from "<?" to the next ">" as one comment. A "<!--" in that text starts
