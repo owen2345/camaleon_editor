@@ -1878,9 +1878,7 @@ jQuery(function(){
             // marker of the text is in the copy only one time. Before that marker, the text is the copy
             // after a "<!--". A text that no "<!--" starts, for example of "<!x>", gives null. After
             // the marker, the text is the copy up to "-->" or "--!>". A browser also ends a comment at the
-            // end of the content, after the text or after "-", "--" or "--!". There the protected part
-            // gets the rest of the end: the rest of "-->", or ">" after "--!". Otherwise a browser reads
-            // the content after the comment in the editor as part of the comment.
+            // end of the content, after the text or after "-", "--" or "--!". Then open is true.
             var comment_in = function(copy, text){
                 var k = text.search(markers.found), before = text.slice(0, k), after = text.slice(k);
                 var at = copy.indexOf(after.match(markers.found)[0]), start = -1;
@@ -1892,7 +1890,7 @@ jQuery(function(){
                 for(var end = at + after.length, last = end + after.split("\n").length - 1; end <= last; end++){
                     if(as_read(copy.slice(at, end)) !== after) continue;
                     var closing = copy.slice(end).match(/^(?:--!?>|--!?$|-?$)/);
-                    if(closing) return {start: start, end: end + closing[0].length, rest: {"": "-->", "-": "->", "--": ">", "--!": ">"}[closing[0]] || ""};
+                    if(closing) return {start: start, end: end + closing[0].length, open: closing[0].slice(-1) !== ">"};
                 }
                 return null;
             };
@@ -1978,8 +1976,21 @@ jQuery(function(){
                 var in_content = Object.create(null), found = [];
                 tinymce.each(browser_comments(e.content), function(text){ in_content[text] = (in_content[text] || 0) + 1; });
                 tinymce.each(texts, function(text){
-                    var data = as_read(as_written(text)), comment = in_content[data] ? comment_in(copy, text) : null;
+                    var comment = comment_in(copy, text), data = as_read(as_written(text));
                     if(!comment) return;
+                    comment.rest = "";
+                    // A browser drops a "-", a "--" or a "--!" at the end of a comment that nothing
+                    // closes. A match can hold those characters, so the copy gives the text of that
+                    // comment as it was written. The protected part gets the rest of the end: the
+                    // rest of "-->", or ">" after "--!". Otherwise a browser reads the content after
+                    // the comment in the editor as part of the comment.
+                    if(comment.open){
+                        var all = as_read(as_written(copy.slice(comment.start + 4, comment.end)));
+                        var dropped = all.match(/(?:--!|--|-)?$/)[0];
+                        data = all.slice(0, all.length - dropped.length);
+                        comment.rest = {"": "-->", "-": "->", "--": ">", "--!": ">"}[dropped];
+                    }
+                    if(!in_content[data]) return;
                     // A comment that starts at the "<!--" of a match: the protected part starts with
                     // the match.
                     var head = heads[text.match(markers.found)[0]];

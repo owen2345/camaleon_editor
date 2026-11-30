@@ -554,6 +554,24 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       end
     end
 
+    # A match can hold the "-", the "--" or the "--!" that ends the content. A browser drops those
+    # characters from the text of a comment that nothing closes.
+    { '-' => '->', '--' => '>', '--!' => '>' }.each do |closing, rest|
+      it "gives back a comment that ends the content with a match that ends with \"#{closing}\" and adds \"#{rest}\"" do
+        set_up_text_editors(%w[ends], "cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+#{closing}/g]})")
+        answer = through_the_text_editor("<p>a</p><!-- note @@x#{closing}", id: 'ends')
+
+        expect(answer.delete("\n")).to eq("<p>a</p><!-- note @@x#{closing}#{rest}")
+      end
+    end
+
+    it 'gives back a comment that ends the content with a "--" that a match holds only a part of, and adds ">"' do
+      set_up_text_editors(%w[ends], 'cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+-/g]})')
+      answer = through_the_text_editor('<p>a</p><!-- note @@x--', id: 'ends')
+
+      expect(answer.delete("\n")).to eq('<p>a</p><!-- note @@x-->')
+    end
+
     # A browser reads the content that follows a comment that nothing closes as part of that comment.
     it 'gives back a comment that nothing closes with the markup after it, and adds "-->"' do
       answer = through_the_text_editor('<p>a</p><!-- note <% x %><p>b</p>')
