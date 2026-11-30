@@ -1662,11 +1662,11 @@ jQuery(function(){
             var markers = {
                 prefix: prefix,
                 found: found,
-                // Writes each marker back as its part, or as the result of write for its part.
+                // Writes each marker back as its part, or as the result of write for its part and the marker.
                 as_written: function(text, parts, write){
                     return text.replace(found, function(marker, letters){
                         var part = parts[Number(letters.replace(/[a-j]/g, function(letter){ return "abcdefghij".indexOf(letter); }))];
-                        return write ? write(part) : part;
+                        return write ? write(part, marker) : part;
                     });
                 },
                 // Writes each match as a marker, and adds the match to parts. The markers of others, a
@@ -1746,16 +1746,37 @@ jQuery(function(){
             var patterns = editor.settings.protect;
             if(!patterns) return;
             var hidden = match_markers("protectedhidden"), markers = match_markers("protectedmatch");
-            // The match of a hidden comment in text, in an attribute value, or in the text of a text area
-            // or a title.
-            var matched = function(comment){
-                return comment.replace(PROTECTED_EITHER, function(found, part, encoded_part){
-                    return unescape(part === undefined ? encoded_part : part);
-                });
+            // The hidden markers in the text of a text area or a title, as the parser of the editor reads
+            // the copy. The matches are not markers in this copy, so a match that holds a tag can change
+            // that reading.
+            var in_text_of_field = function(copy){
+                var found = Object.create(null), name = null;
+                new tinymce.html.SaxParser({
+                    validate: editor.settings.validate,
+                    start: function(element){ name = element; },
+                    text: function(text, raw){
+                        if(!raw || (name !== "textarea" && name !== "title")) return;
+                        text.replace(hidden.found, function(marker){ found[marker] = true; return marker; });
+                    }
+                }, editor.schema).parse(copy);
+                return found;
             };
             var protect = function(content){
-                var comments = [], parts = [];
-                var marked = markers.marked(hidden.marked(content, [PROTECTED_COMMENT], comments), patterns, parts, [hidden]);
+                var comments = [], parts = [], fields = null;
+                var copy = hidden.marked(content, [PROTECTED_COMMENT], comments);
+                // The match of a hidden comment. The form with "&lt;" and "&gt;" is a comment of the
+                // protect setting only in the text of a text area or a title. Elsewhere it is text of the
+                // content, and stays as it is.
+                var matched = function(comment, marker){
+                    var form = PROTECTED;
+                    if(comment.indexOf("&lt;") === 0){
+                        fields = fields || in_text_of_field(copy);
+                        if(!fields[marker]) return comment;
+                        form = PROTECTED_ENCODED;
+                    }
+                    return comment.replace(form, function(found, part){ return unescape(part); });
+                };
+                var marked = markers.marked(copy, patterns, parts, [hidden]);
                 return hidden.as_written(markers.as_written(marked, parts, function(part){
                     return "<!--mce:protected " + escape(hidden.as_written(part, comments, matched)) + "-->";
                 }), comments);
