@@ -1660,7 +1660,6 @@ jQuery(function(){
             var prefix = "mce" + name + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "q";
             var found = new RegExp(prefix + "([a-j]+)z", "g");
             var markers = {
-                prefix: prefix,
                 found: found,
                 // Writes each marker back as its part, or as the result of write for its part and the marker.
                 as_written: function(text, parts, write){
