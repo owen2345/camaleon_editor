@@ -414,7 +414,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
-    # A browser starts a comment at a "<!--" in a match when the match does not close that comment.
+    # A browser can start a comment at a "<!--" in a match, when the match does not close that comment.
     # The comment then ends after the match.
     it 'gives back a comment that starts in a part as it was written' do
       content = '<p>a <% x <!-- y %> --> b</p><p>c</p>'
