@@ -778,8 +778,8 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
   # The search finds a string as it is written. It gives only the first match of a string or of a
   # pattern without the "g" flag, as replace() does. A match in a comment that the editor keeps as it
-  # was written does not count. The editor removes the unknown tag of a match without its protect
-  # comment, and escapes a "<%" there.
+  # was written does not count, also a match that starts that comment. The editor removes the unknown
+  # tag of a match without its protect comment, and escapes a "<%" there.
   context 'with a string or a pattern without the "g" flag' do
     it 'gives back the first match of a string as it was written' do
       set_up_text_editors(%w[first], 'cama_get_tinymce_settings({selector: selector, protect: ["<x-y>(1)"]})')
