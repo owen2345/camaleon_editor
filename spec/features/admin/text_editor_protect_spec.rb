@@ -438,8 +438,9 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     # no comment.
     context 'with a match that holds a "<!--" after "<?"' do
       before do
-        set_up_text_editors(%w[php],
-                            'cama_get_tinymce_settings({selector: selector, protect: [/<\\?php[\\s\\S]*?\\?>/g]})')
+        set_up_text_editors(%w[php], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/<\\?php[\\s\\S]*?\\?>/g], media_filter_html: true})
+        JS
       end
 
       it 'gives back a comment with a match after that match as it was written' do
@@ -453,6 +454,23 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         content = '<p><?php echo "<!-- a > b <!-- c"; ?> d --> e</p><p>f</p>'
 
         expect(through_the_text_editor(content, id: 'php').delete("\n")).to eq(content)
+      end
+
+      # The comment starts at "<!--!>". For a parser that starts a comment at the first "<!--", the
+      # "--!>" there ends that comment, and the tag after it is a tag. At a read with no_events, the
+      # text before the comment goes back encoded, and the comment stays one comment.
+      it 'gives back a comment that starts at a "<!--!>" in a video as one comment at a read with no_events' do
+        markup = %(<p><video><source src="a.mp4"><?php echo "<!-- a > b <!--!> <b onclick='y'>"; ?> e --></video></p>)
+        answer = page.evaluate_script(<<~JS, markup)
+          (function(markup){
+            var editor = tinymce.get('php');
+            editor.setContent(markup);
+            return editor.getContent({no_events: true});
+          })(arguments[0])
+        JS
+
+        expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4" />' \
+                             "&lt;?php echo \"&lt;!-- a &gt; b <!--!> <b onclick='y'>\"; ?> e --></video></p>")
       end
     end
 

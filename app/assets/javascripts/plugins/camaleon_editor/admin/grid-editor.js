@@ -1423,17 +1423,14 @@ jQuery(function(){
         // The end of a comment in the text after its "<!--", as a browser reads it. A browser ends
         // "<!-->" and "<!--->" at once.
         var COMMENT_END = /^-?>|--!?>/;
-        // The start in the text of the "<!--" of the last comment, or -1. The search reads the first
-        // "<!--", and each "<!--" after the end of a comment, as the start of a comment.
-        var last_comment = function(text){
-            var start = -1;
-            for(var i = text.indexOf("<!--"); i !== -1; ){
+        // The start in the text of the first "<!--" whose comment ends at the end of the text, as a
+        // browser reads that comment, or the length of the text.
+        var comment_at_end = function(text){
+            for(var i = text.indexOf("<!--"); i !== -1; i = text.indexOf("<!--", i + 4)){
                 var end = COMMENT_END.exec(text.slice(i + 4));
-                start = i;
-                if(!end) break;
-                i = text.indexOf("<!--", i + 4 + end.index + end[0].length);
+                if(end && i + 4 + end.index + end[0].length === text.length) return i;
             }
-            return start;
+            return text.length;
         };
         // A browser writes the text of a text area or a title with "&lt;" and "&gt;", also the start
         // and the end of the comment.
@@ -1551,8 +1548,8 @@ jQuery(function(){
                 // media_filter_html is true, else as it was written. A comment that
                 // protected_comments_kept keeps goes back as it was written, because the sanitizer
                 // keeps each comment as it is. When that comment starts in a match, the text before
-                // the last comment of the part goes back encoded, as each match there. Otherwise the
-                // sanitizer reads the markup of that text as markup.
+                // the first "<!--" whose comment ends the part goes back encoded, as each match there.
+                // Otherwise the sanitizer reads the markup of that text as markup.
                 // With media_filter_html false, the markup is the content as it was written. There
                 // the comment in an attribute value has no "&lt;" and "&gt;", so the match goes back
                 // as it was written, as in text.
@@ -1567,7 +1564,7 @@ jQuery(function(){
                         if(later) return "<!--" + guard + part + "-->";
                         var text = unescape(part);
                         if(!filter_on) return text;
-                        var start = part.indexOf(KEPT_COMMENT) === -1 ? text.length : last_comment(text);
+                        var start = part.indexOf(KEPT_COMMENT) === -1 ? text.length : comment_at_end(text);
                         return encoded(text.slice(0, start)) + text.slice(start);
                     };
                     for(var i = 0; i < nodes.length; i++){
