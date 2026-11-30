@@ -1856,8 +1856,8 @@ jQuery(function(){
             // after a "<!--". A text that no "<!--" starts, for example of "<!x>", gives null. After
             // the marker, the text is the copy up to "-->" or "--!>". A browser also ends a comment at the
             // end of the content, after the text or after "-", "--" or "--!". There the protected part
-            // gets the rest of "-->". Otherwise a browser reads the content after the comment in the
-            // editor as part of the comment.
+            // gets the rest of the end: the rest of "-->", or ">" after "--!". Otherwise a browser reads
+            // the content after the comment in the editor as part of the comment.
             var comment_in = function(copy, text){
                 var k = text.search(markers.found), before = text.slice(0, k), after = text.slice(k);
                 var at = copy.indexOf(after.match(markers.found)[0]), start = -1;
