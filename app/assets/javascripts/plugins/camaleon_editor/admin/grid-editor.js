@@ -1678,21 +1678,15 @@ jQuery(function(){
             return markers;
         };
 
-        // An undo writes a level again with the raw format. A level is the markup of the editor, where
-        // each match is already the comment of the protect setting. TinyMCE writes the matches of the
-        // content again, also in that comment. escape() keeps letters, digits and "@*_+-./". Thus a
-        // pattern of only such characters matches again in the comment. Then the comment holds a second
-        // comment, and the read gives back each such match broken: in text, in an attribute value and
-        // in raw text.
-        // For this reason, the listener writes each match in such a comment as a marker before TinyMCE
-        // writes the matches. A second listener then puts back each match. TinyMCE adds its listener
-        // after PreInit, so the second listener is added at init. Before init, the first listener
-        // changes nothing. A match outside such a comment stays, for example in a raw write of a page,
-        // and TinyMCE writes it as a comment.
-        // The comment can have each form of PROTECTED_EITHER, and data-mce-html holds it escaped. Its
-        // part ends before the "--" of its end.
-        // The listener runs before protected_comments_kept, so that listener finds no match in such a
-        // comment.
+        // An undo writes the markup of the editor again with the raw format, and TinyMCE writes each
+        // match again. A pattern of only the characters that escape() keeps then matches again in the
+        // comment of the protect setting, and the read gives back the match broken. For this reason,
+        // the listener writes each match in such a comment as a marker, and a second listener puts it
+        // back after TinyMCE. A match outside such a comment stays, so TinyMCE writes a new match.
+        //
+        // TinyMCE adds its listener after PreInit, so the second listener is added at init.
+        // PROTECTED_PART finds the comment in each form that the markup of the editor has. The listener
+        // runs before protected_comments_kept, so that listener finds no match in such a comment.
         var PROTECTED_PART = /mce(?::|%3A)protected(?: |%20)[\w@*+\-.\/%]*?(?=--(?:>|&gt;|%3E|%26gt%3B))/g;
         var matches_protected_once = function(editor){
             var patterns = editor.settings.protect;
@@ -1713,30 +1707,19 @@ jQuery(function(){
         }
 
         // TinyMCE writes each match of the protect setting as a comment. In a comment of the content,
-        // the end of that comment also ends the comment around it. The rest of the comment around it
-        // then shows as text, and the match comes back escaped.
-        // For this reason, the listener writes each comment with a match as one protected part,
-        // before TinyMCE writes the matches. TinyMCE gives back that part as it was written.
-        // The listener finds the comments as the parser of the editor reads them. For this, it writes
-        // each match as a marker in a copy of the content. A marker has only letters, so it cannot end a
-        // comment. The parser then reads the copy. A comment in an attribute value or in raw text is
-        // no comment for the parser, and the listener does not change it.
-        // The media plugin makes the content of a video, an audio and an object raw text for the
-        // editor. A browser reads a comment there. For this reason, the parser of the listener gets a
-        // schema without the changes of the plugins. That schema ends a script with script_end, as
-        // the schema of the editor does.
-        // The listener runs before page_break_separators_kept. Thus a page break separator in such a
-        // comment is part of the protected part, and comes back as it was written.
-        // TinyMCE writes the matches after the listener, also in the protected part. escape() keeps
-        // letters, digits and "@*_+-./", and a pattern can match them. For this reason, the protected
-        // part writes each character as a "%" code. When a pattern still matches in the protected
-        // part, the comment stays as before this listener, and the matches in it come back as before.
-        // A browser can end a comment at another place than the parser of the editor. It ends "<!-->"
-        // and "<!--->" at once, and it ends a comment at a "-->" in a match. The protected part then
-        // gives back markup that the editor shows as a comment, and the page shows it or runs it.
-        // For this reason, the listener keeps a comment only when DOMParser also reads the content
-        // with a comment of the same text. Otherwise the comment stays as before this listener.
-        // DOMParser runs no script and loads nothing.
+        // the end of that comment also ends the comment around it. For this reason, the listener
+        // writes each comment with a match as one protected part, before TinyMCE writes the matches.
+        // TinyMCE gives back that part as it was written.
+        //
+        // The listener finds the comments as the parser of the editor reads them, in a copy where
+        // each match is a marker. The parser gets a schema without the changes of the plugins,
+        // because a browser reads a comment in the content of a media element. The protected part
+        // writes each character as a "%" code, so that a pattern cannot match in it again. A browser
+        // can end a comment at another place than the parser. Thus the listener keeps a comment only
+        // when DOMParser reads the same comment, and no pattern matches in the protected part.
+        //
+        // DOMParser runs no script and loads nothing. The listener runs before
+        // page_break_separators_kept, so a page break separator in such a comment stays in it.
         // Limit: a comment that nothing closes is no comment for the parser. There the first match
         // still ends the comment, as before this listener, and comes back escaped.
         var protected_comments_kept = function(editor){
