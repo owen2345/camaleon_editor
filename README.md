@@ -102,7 +102,8 @@ page that loads the grid editor, a match also comes back in these places:
 - In a comment, as it was written, with the whole comment.
 
 A match also comes back after an undo. With more than one pattern, a pattern does not match in a
-match of an earlier pattern.
+match of an earlier pattern. A match that holds a match of an earlier pattern comes back as it was
+written, with that match.
 
 Limits:
 
