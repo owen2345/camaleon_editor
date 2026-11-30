@@ -125,7 +125,8 @@ Limits:
   in a color value comes back in lowercase.
 - With `media_filter_html: true`, a read with `no_events` gives back a match in the text of media
   content encoded, for example `&lt;% x %&gt;`. That read has no `PostProcess` event, and the media
-  plugin encodes the text after the filters of the grid editor. A comment there stays a comment.
+  plugin encodes the text after the filters of the grid editor. A comment there stays a comment,
+  but the empty comment `<!-->` comes back as text.
 
 ### Permissions for a save
 
