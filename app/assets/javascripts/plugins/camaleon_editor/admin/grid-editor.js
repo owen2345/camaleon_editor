@@ -2238,7 +2238,13 @@ jQuery(function(){
             };
             // The text of the comment that a browser leaves open at the end of the text, or null.
             // DOMParser reads the text with the marker after it, as in open_comment.
+            //
+            // A browser starts a comment only at "<!", "<?" or "</". No comment is open when a ">"
+            // comes after the last of them, and an end of a comment comes after the last "<!--".
+            // Then DOMParser does not read the text, which saves one read for each match.
             var open_text = function(text, marker){
+                var last = text.lastIndexOf("<!--"), start = Math.max(text.lastIndexOf("<!"), text.lastIndexOf("<?"), text.lastIndexOf("</"));
+                if(start === -1 || (text.indexOf(">", start) !== -1 && (last === -1 || COMMENT_END.test(text.slice(last + 4))))) return null;
                 var texts = browser_comments(text + marker);
                 for(var i = 0; i < texts.length; i++){
                     if(texts[i].slice(-marker.length) === marker) return texts[i].slice(0, -marker.length);
@@ -2305,6 +2311,14 @@ jQuery(function(){
                 // protected part of that comment then goes on to the end of the match. ends lists
                 // those matches.
                 var taken = Object.create(null), ends = [];
+                // The copy before a place, with each match as it was written. The places come in
+                // their order, so each call writes only the copy after the place of the call before.
+                var written_to = 0, written_copy = "";
+                var copy_before = function(at){
+                    written_copy += markers.as_written(copy.slice(written_to, at), parts);
+                    written_to = at;
+                    return written_copy;
+                };
                 copy = copy.replace(marker_and_edges, function(found, first, letters, after, at){
                     first = first || "";
                     var marker = found.slice(first.length, found.length - after.length), part = markers.as_written(marker, parts);
@@ -2314,7 +2328,7 @@ jQuery(function(){
                         part = part.slice(skipped.length);
                         marker = markers.marker_for(parts, part);
                     }
-                    var before = function(){ return markers.as_written(copy.slice(0, at), parts) + skipped; };
+                    var before = function(){ return copy_before(at) + skipped; };
                     // The marker right after the text, and the text of the content after the part.
                     var follower = after.slice(-1) === ">" ? null : markers.at_start(copy.slice(at + found.length));
                     var follower_text = follower ? markers.as_written(follower, parts) : "", ahead = after + follower_text;
