@@ -2002,9 +2002,9 @@ jQuery(function(){
         // Only a raw write, for example an undo, gives the markup of the editor, where such a comment
         // holds a match. At another write, is_raw is false. The content then holds that comment as
         // text that somebody wrote, and the function gives it back as it is. A protected part of
-        // protected_comments_kept is no such text: that listener wrote it at this write. Its "%2D"
-        // tells it from other text, and the function writes it as its match at each write.
-        var hidden_matches = function(editor, hidden, copy, is_raw){
+        // protected_comments_kept is no such text: that listener wrote it at this write. kept lists
+        // those parts, and the function writes each of them as its match at each write.
+        var hidden_matches = function(editor, hidden, copy, is_raw, kept){
             var places = null;
             // The hidden markers in an attribute value and in the text of a text area or a title, as the
             // parser of the editor reads the copy. A browser writes a "<" and a ">" there as "&lt;" and
@@ -2029,7 +2029,7 @@ jQuery(function(){
             // protect setting only in an attribute value and in the text of a text area or a title.
             // Elsewhere it is text of the content, and stays as it is.
             return function(comment, marker){
-                if(!is_raw && comment.indexOf(KEPT_COMMENT) === -1) return comment;
+                if(!is_raw && (!kept || kept.indexOf(comment) === -1)) return comment;
                 var form = PROTECTED;
                 if(comment.indexOf("&lt;") === 0){
                     places = places || encoded_places();
@@ -2128,10 +2128,10 @@ jQuery(function(){
                 });
                 return written + marked.slice(last);
             };
-            var protect = function(content, raw){
+            var protect = function(content, raw, kept){
                 var comments = [], parts = [];
                 var copy = hidden.marked(content, [PROTECTED_COMMENT], comments);
-                var matched = hidden_matches(editor, hidden, copy, raw);
+                var matched = hidden_matches(editor, hidden, copy, raw, kept);
                 var marked = tag_ends_given_back(editor, markers, sentinels, markers.marked(copy, patterns, parts, [hidden]), parts, function(text){
                     return hidden.as_written(text, comments);
                 });
@@ -2143,7 +2143,7 @@ jQuery(function(){
             editor.on("PostRender", function(){
                 editor.settings.protect = [];
                 editor.on("BeforeSetContent", function(e){
-                    if(typeof e.content === "string") e.content = protect(e.content, e.format === "raw");
+                    if(typeof e.content === "string") e.content = protect(e.content, e.format === "raw", e.kept_parts);
                 });
             });
             editor.on("remove", function(){ editor.settings.protect = patterns; });
@@ -2283,6 +2283,9 @@ jQuery(function(){
             };
             editor.on("BeforeSetContent", function(e){
                 if(typeof e.content !== "string") return;
+                // The event gives matches_protected_once the protected parts of this write. Thus that
+                // listener can tell them from the text of a protect comment in the content.
+                var kept_parts = e.kept_parts = [];
                 var parts = [], protect_comments = [];
                 var as_written = function(text){ return hidden.as_written(markers.as_written(text, parts), protect_comments); };
                 // The copy marks each match, also each match after the first of a string or of a pattern
@@ -2581,7 +2584,8 @@ jQuery(function(){
                         from = comment[1];
                     });
                     written += outside(part_written(copy.slice(from, part.end))) + encoded(part.rest);
-                    content += copy.slice(at, part.start) + "<!--mce:protected " + written + "-->";
+                    kept_parts.push("<!--mce:protected " + written + "-->");
+                    content += copy.slice(at, part.start) + kept_parts[kept_parts.length - 1];
                     at = part.end;
                 });
                 e.content = as_written(content + copy.slice(at));

@@ -1189,6 +1189,14 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content)).to eq(content)
     end
 
+    # The protected part of a comment with a match holds "%2D" in the place of each "-". The text of
+    # a protect comment in the content can hold "%2D" too, and it is still text of the match.
+    it 'gives back the text of a protect comment with "%2D" in a match as it was written' do
+      content = '<p><%= "<!--mce:protected a%2Db-->" %> b</p>'
+
+      expect(through_the_text_editor(content)).to eq(content)
+    end
+
     # A marker of letters takes the place of a match in a copy. The search of a later pattern reads one
     # character in that place, and "\w" does not match it. Thus the later pattern has no match, and
     # the author still sees "[a" and "b]" in the editor.
