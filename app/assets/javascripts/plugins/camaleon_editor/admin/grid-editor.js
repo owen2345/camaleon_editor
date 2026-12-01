@@ -1799,20 +1799,27 @@ jQuery(function(){
         // and only the rest of the match keeps a marker. A match that holds more of a tag stays one
         // marker.
         //
+        // The same applies to a processing instruction. A match can end with its start, "<?" or
+        // "<" before the "?". It can start with its end, "?>" or ">" after the "?". It can also end
+        // with that "?>", or with the "?" before the ">".
+        //
         // The parser of the editor reads the copy to find those places. There each marker is a
         // comment of the protect setting, because the editor gets a comment in that place. The
         // shown callback writes the other markers of the copy as the editor gets them. A sentinel of
         // letters goes after each ">" or "/>" that starts a match, and before each "<" or "</" that
-        // ends a match.
+        // ends a match. A sentinel also goes after the ">" of a "?>" that the match ends with or
+        // ends before.
         //
         // The parser gives the text between two tags. A text that starts with a sentinel shows the
-        // end of a tag before it. A comment, a CDATA section, a doctype or a processing instruction
-        // can also end there. The parser gives each of those to a callback, so the text counts only
-        // when the callback before it is not one of those. The parser runs without validation, so
-        // that each start tag also goes to a callback.
+        // end of a tag or of a processing instruction before it. A comment, a CDATA section or a
+        // doctype can also end there. The parser gives each of those to a callback, so the text
+        // counts only when the callback before it is not one of those. The parser runs without
+        // validation, so that each start tag also goes to a callback. At the end of a match, a
+        // "?>" counts only after the callback of a processing instruction.
         //
-        // A text that ends with a sentinel shows the start of a tag after it, when a tag name
-        // follows. The parser reads a tag that nothing closes as text, up to the end of the content.
+        // A text that ends with a sentinel shows the start of a tag or of a processing instruction
+        // after it, when a name follows. The parser reads a tag that nothing closes as text, up to
+        // the end of the content.
         // Then that text comes next, and the place does not count. The ">" of a comment can also
         // end that tag, outside a quoted value. The parser then gives a part of the comment as an
         // attribute name, with the marker in it. Such a tag is broken, and the place does not count.
@@ -1821,31 +1828,39 @@ jQuery(function(){
         // reason, the parser reads the copy again with only the places that counted, until each
         // place counts.
         var tag_ends_given_back = function(editor, markers, sentinels, copy, parts, shown){
-            var places = [];
-            copy.replace(markers.found, function(marker){
-                var part = markers.as_written(marker, parts), lead = /^\/?>/.exec(part);
-                var tail = /<\/?$/.exec(lead ? part.slice(lead[0].length) : part);
-                if(lead || tail) places.push({marker: marker, part: part, lead: lead ? lead[0] : "", tail: tail ? tail[0] : ""});
+            var places = [], by_marker = Object.create(null);
+            copy.replace(markers.found, function(marker, letters, at){
+                var part = markers.as_written(marker, parts), lead = /^[\/?]?>/.exec(part), rest = lead ? part.slice(lead[0].length) : part;
+                var tail = /<[\/?]?$/.exec(rest), close = tail ? null : /\?>?$/.exec(rest);
+                if(close && close[0] === "?" && copy.charAt(at + marker.length) !== ">") close = null;
+                if(lead || tail || close)
+                    places.push({marker: marker, part: part, lead: lead ? lead[0] : "", tail: tail ? tail[0] : "", close: close ? close[0] : ""});
                 return marker;
             });
             if(!places.length) return copy;
-            var rest = function(place){ return place.part.slice(place.lead.length, place.part.length - place.tail.length); };
-            var at_end = new RegExp("(?:" + sentinels.found.source + ")$"), in_name = new RegExp(markers.found.source);
-            var by_marker = Object.create(null);
-            var each_marker = function(write){
-                return copy.replace(markers.found, function(marker){ return by_marker[marker] ? write(by_marker[marker], marker) : marker; });
+            var rest_of = function(place){
+                return place.part.slice(place.lead.length, place.part.length - place.tail.length - place.close.length);
             };
+            var atom = function(marker){ return "<!--mce:protected " + marker + "-->"; };
+            var at_end = new RegExp("(?:" + sentinels.found.source + ")$"), in_name = new RegExp(markers.found.source);
+            var before_end = new RegExp("(" + sentinels.found.source + ")>", "g");
             for(var all = false; !all && places.length;){
-                var list = [], ends = Object.create(null), starts = Object.create(null), counted = Object.create(null);
+                var list = [], ends = Object.create(null), starts = Object.create(null), closes = Object.create(null);
+                var moved = Object.create(null), counted = Object.create(null);
                 by_marker = Object.create(null);
                 tinymce.each(places, function(place){ by_marker[place.marker] = place; });
-                var text = shown(each_marker(function(place, marker){
+                var text = shown(copy.replace(markers.found, function(marker){
+                    var place = by_marker[marker];
+                    if(!place) return atom(marker);
                     place.after = place.lead && sentinels.marker_for(list, "");
                     place.before = place.tail && sentinels.marker_for(list, "");
+                    place.closed = place.close && sentinels.marker_for(list, "");
                     if(place.after) ends[place.after] = true;
                     if(place.before) starts[place.before] = true;
-                    return place.lead + place.after + (rest(place) && marker) + place.before + place.tail;
-                }).replace(markers.found, "<!--mce:protected $&-->"));
+                    if(place.closed) closes[place.closed] = true;
+                    if(place.close === "?") moved[place.closed] = true;
+                    return place.lead + place.after + (rest_of(place) && atom(marker)) + place.before + place.tail + place.close + place.closed;
+                }).replace(before_end, function(found, sentinel){ return moved[sentinel] ? ">" + sentinel : found; }));
                 var kind = "", open = null;
                 var token = function(name){
                     return function(){
@@ -1871,8 +1886,9 @@ jQuery(function(){
                         if(open && value === tinymce.html.Entities.decode(text.slice(text.indexOf(open) + open.length))) delete counted[open];
                         open = null;
                         var first = sentinels.at_start(value), last = at_end.exec(value);
-                        if(first && ends[first] && !/^(?:comment|cdata|doctype|pi)$/.test(kind)) counted[first] = true;
-                        if(last && starts[last[0]] && /^<\/?[A-Za-z]/.test(text.slice(text.indexOf(last[0]) + last[0].length))){
+                        if(first && ends[first] && !/^(?:comment|cdata|doctype)$/.test(kind)) counted[first] = true;
+                        if(first && closes[first] && kind === "pi") counted[first] = true;
+                        if(last && starts[last[0]] && /^<(?:\/?[A-Za-z]|\?[^\s\/<>])/.test(text.slice(text.indexOf(last[0]) + last[0].length))){
                             counted[last[0]] = true;
                             open = last[0];
                         }
@@ -1889,13 +1905,19 @@ jQuery(function(){
                         place.tail = "";
                         all = false;
                     }
-                    return place.lead || place.tail;
+                    if(place.close && !counted[place.closed]){
+                        place.close = "";
+                        all = false;
+                    }
+                    return place.lead || place.tail || place.close;
                 });
             }
             by_marker = Object.create(null);
             tinymce.each(places, function(place){ by_marker[place.marker] = place; });
-            return each_marker(function(place){
-                return place.lead + (rest(place) && markers.marker_for(parts, rest(place))) + place.tail;
+            return copy.replace(markers.found, function(marker){
+                var place = by_marker[marker];
+                if(!place) return marker;
+                return place.lead + (rest_of(place) && markers.marker_for(parts, rest_of(place))) + place.tail + place.close;
             });
         };
 
@@ -1964,7 +1986,8 @@ jQuery(function(){
             // The parser gives the name and the text, but no position. The first marker of the text
             // gives the place in the marked copy. The start is a "<?" and the name before that
             // marker, and the end is a ">" after it. The search takes the first start and end that
-            // give the same name and text.
+            // give the same name and text. The parser also ends a processing instruction at a "?"
+            // or a "/" that ends the content. Thus the end of the copy is the last end of the search.
             var INSTRUCTION = /^<\?([^\s\/<>]+) ?([\w\W]*?)[?\/]>$/;
             var either = new RegExp(markers.found.source + "|" + hidden.found.source);
             var instructions_kept = function(marked, parts, comments){
@@ -1982,12 +2005,13 @@ jQuery(function(){
                         if(!marker) return;
                         var at = marked.indexOf(marker[0]), longest = name.length + text.length + 5;
                         for(var start = marked.lastIndexOf("<?" + name, at); start !== -1; start = start > 0 ? marked.lastIndexOf("<?" + name, start - 1) : -1){
-                            for(var end = marked.indexOf(">", at); end !== -1; end = marked.indexOf(">", end + 1)){
-                                var token = as_comments(marked.slice(start, end + 1));
+                            for(var end = marked.indexOf(">", at), last = false; !last; end = marked.indexOf(">", end + 1)){
+                                last = end === -1;
+                                var stop = last ? marked.length : end + 1, token = as_comments(marked.slice(start, stop)) + (last ? ">" : "");
                                 if(token.length > longest) break;
                                 var read = INSTRUCTION.exec(token);
                                 if(!read || read[1] !== name || read[2] !== text) continue;
-                                spans.push([start, end + 1]);
+                                spans.push([start, stop]);
                                 return;
                             }
                         }

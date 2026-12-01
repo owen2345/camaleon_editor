@@ -1186,6 +1186,61 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content)).to eq(content)
     end
 
+    # The code of a match can hold a "?>". The processing instruction then ends after the match.
+    it 'gives back a processing instruction with a match that holds a "?>" as it was written' do
+      content = '<p>a <?x <% y ?> z %> c?> d</p>'
+
+      expect(through_the_text_editor(content)).to eq(content)
+    end
+
+    # A comment in the place of the "<?" or of the "?>" breaks the processing instruction. Those
+    # characters stay in the content, as the start and the end of a tag do.
+    context 'with a match that holds the start or the end of a processing instruction' do
+      # The paragraphs that the editor shows for the markup, and the content that it gives back.
+      def paragraphs_and_content(markup, patterns)
+        set_up_text_editors(%w[edge], "cama_get_tinymce_settings({selector: selector, protect: #{patterns}})")
+        page.evaluate_script(<<~JS, markup)
+          (function(markup){
+            var editor = tinymce.get('edge');
+            editor.setContent(markup);
+            return [editor.getBody().querySelectorAll('p').length, editor.getContent().replace(/\\n/g, '')];
+          })(arguments[0])
+        JS
+      end
+
+      ['/@@\w+<\?/g', '/@@\w+</g'].each do |pattern|
+        it "gives back a match of #{pattern.delete('\\')} before a processing instruction as it was written" do
+          content = '<p>@@a<?x b?> c</p><p>d</p>'
+
+          expect(paragraphs_and_content(content, "[#{pattern}]")).to eq([2, content])
+        end
+      end
+
+      ['/\?>\[\w+\]/g', '/>\[\w+\]/g'].each do |pattern|
+        it "gives back a match of #{pattern.delete('\\')} after a processing instruction as it was written" do
+          content = '<p>a <?x b?>[y] c</p><p>d</p>'
+
+          expect(paragraphs_and_content(content, "[#{pattern}]")).to eq([2, content])
+        end
+      end
+
+      # Without its end, the processing instruction goes on to the next "/>", and hides the content.
+      ['/\[\w+\]\?>/g', '/\[\w+\]\?/g'].each do |pattern|
+        it "gives back a match of #{pattern.delete('\\')} at the end of a processing instruction as it was written" do
+          content = '<p>a <?x b [y]?> c</p><p>d<br />e</p>'
+
+          expect(paragraphs_and_content(content, "[#{pattern}]")).to eq([2, content])
+        end
+      end
+    end
+
+    # The parser of the editor ends a processing instruction at a "?" that ends the content.
+    it 'gives back a processing instruction with a match that ends the content, and adds no ">"' do
+      content = '<p>a</p><?x b <% y %> c?'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
     it 'gives back a processing instruction with a match after an undo' do
       content = '<p>a <?x b <% y %> c?> d</p>'
       answer = page.evaluate_script(<<~JS, content)

@@ -14,6 +14,10 @@ A browser ends a comment at a `-->` in a match of the `protect` setting, and it 
 
 With the `protect` setting, a match in a processing instruction no longer comes back as an escaped `<!--mce:protected` comment. An example is `<?x <% y %> ?>`. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
 
+### Fix: a match at the start or the end of a processing instruction no longer breaks it
+
+A match of a `protect` pattern can hold the `<?` or the `?>` of a processing instruction, or a part of them. The editor showed such a processing instruction as text, or read it up to a later `/>`. Now those characters stay in the content. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
 ### Fix: a match at the start or the end of a tag no longer breaks the tag
 
 A match of a `protect` pattern can start with the end of a tag, `>` or `/>`. It can also end with the start of a tag, `<` or `</`. The editor showed the rest of such a tag as text. Now the tag stays a tag. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
