@@ -535,6 +535,13 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       end
     end
 
+    # A "<" in a later match is no "<" of the content. Thus the comment can hold that match.
+    it 'gives back a comment that starts in a match and holds a later match as it was written' do
+      content = '<p>a <% x <!-- y %> <% z %> --> b</p><p>c</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
     # The "<!--" of such a match starts no comment, so a comment of the content after the match
     # stays a comment.
     it 'gives back a comment with a match after a match that is code as it was written' do
@@ -571,6 +578,15 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       content = '<p>x @@a<!-- n @@b< --> y</p><p>c</p>'
 
       expect(through_the_text_editor(content, id: 'pieces').delete("\n")).to eq(content)
+    end
+
+    # The match holds the "<" of that "<!--", so a tag before the end of the comment makes the match
+    # code. The editor writes the "-->" after that tag as "--&gt;".
+    it 'keeps the tag after a "<!--" that starts with the "<" at the end of a match' do
+      set_up_text_editors(%w[pieces], 'cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+</g]})')
+      answer = through_the_text_editor('<p>x @@a<!-- <strong>n</strong> --> y</p><p>c</p>', id: 'pieces')
+
+      expect(answer.delete("\n")).to eq('<p>x @@a<!-- <strong>n</strong> --&gt; y</p><p>c</p>')
     end
 
     # A browser ends "<!-->" and "<!--->" at once, so the comment after it is a comment of its own.
@@ -622,6 +638,13 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       answer = through_the_text_editor('<p>a <!--[x] y b</p><p>c</p>', id: 'pieces')
 
       expect(answer.delete("\n")).to eq('<p>a &lt;!--[x] y b</p><p>c</p>')
+    end
+
+    it 'gives back the "<" before a match that starts with "!--" as "&lt;" when a tag comes before the end' do
+      set_up_text_editors(%w[pieces], 'cama_get_tinymce_settings({selector: selector, protect: [/!--\\[\\w+\\]/g]})')
+      answer = through_the_text_editor('<p>a <!--[x] <strong>y</strong> --> b</p><p>c</p>', id: 'pieces')
+
+      expect(answer.delete("\n")).to eq('<p>a &lt;!--[x] <strong>y</strong> --&gt; b</p><p>c</p>')
     end
 
     it 'gives back a comment that starts before a match and ends in it as it was written' do
