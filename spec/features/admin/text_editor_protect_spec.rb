@@ -496,6 +496,46 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(answer.delete("\n")).to eq('<p>x &lt;<!--[a] y --></p><p>c</p>')
     end
 
+    # Two matches can share a "<!--". The protected part starts with the first match.
+    [['<', '!--'], ['<!', '--'], ['<!-', '-']].each do |first, second|
+      it "gives back a comment whose \"<!--\" is the \"#{first}\" of a match and the \"#{second}\" of the next match" do
+        set_up_text_editors(%w[shared], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+#{first}/g, /#{second}\\[\\w+\\]/g]})
+        JS
+        content = '<p>x @@a<!--[x] y --> z</p><p>c</p>'
+
+        expect(through_the_text_editor(content, id: 'shared').delete("\n")).to eq(content)
+      end
+    end
+
+    # A match can hold only a part of the end of a comment. The protected part is the comment and
+    # the match.
+    [['-', '-->'], ['--', '-->'], ['-', '--!>'], ['--', '--!>'], ['--!', '--!>']].each do |piece, closing|
+      it "gives back a comment whose \"#{closing}\" starts with the \"#{piece}\" at the end of a match" do
+        set_up_text_editors(%w[ends], "cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+#{piece}/g]})")
+        content = "<p>a</p><!-- n @@a#{closing}<p>b</p>"
+
+        expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
+      end
+    end
+
+    [['>', '-->'], ['->', '-->'], ['>', '--!>'], ['!>', '--!>'], ['-!>', '--!>']].each do |piece, closing|
+      it "gives back a comment whose \"#{closing}\" ends with the \"#{piece}\" at the start of a match" do
+        set_up_text_editors(%w[ends], "cama_get_tinymce_settings({selector: selector, protect: [/#{piece}@@\\w+/g]})")
+        content = "<p>a</p><!-- n #{closing}@@a<p>b</p>"
+
+        expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
+      end
+    end
+
+    it 'gives back a comment whose "-->" two matches share as it was written' do
+      set_up_text_editors(%w[ends],
+                          'cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+-/g, /->\\[\\w+\\]/g]})')
+      content = '<p>a</p><!-- n @@a-->[x]<p>b</p>'
+
+      expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
+    end
+
     # A browser reads the text from "<?" to the next ">" as one comment. A "<!--" in that text starts
     # no comment.
     context 'with a match that holds a "<!--" after "<?"' do

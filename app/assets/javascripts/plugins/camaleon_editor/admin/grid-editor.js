@@ -1683,8 +1683,14 @@ jQuery(function(){
             var letters = "mce" + name + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "");
             var prefix = letters + "q", text_prefix = "0" + letters + "w";
             var found = new RegExp((as_text ? "(?:" + prefix + "|" + text_prefix + ")" : prefix) + "([a-j]+)z", "g");
+            var at_start = new RegExp("^" + found.source);
             var markers = {
                 found: found,
+                // The marker that starts the text, or null.
+                at_start: function(text){
+                    var marker = at_start.exec(text);
+                    return marker && marker[0];
+                },
                 // Writes each marker back as its part, or as the result of write for its part and the marker.
                 as_written: function(text, parts, write){
                     return text.replace(found, function(marker, letters){
@@ -1842,8 +1848,8 @@ jQuery(function(){
         // protected_parts_kept can tell it from a match.
         // A browser can end a comment in a match, for example at a "-->". Thus the listener keeps a
         // comment only when DOMParser also reads that comment in the content. A comment can also start
-        // at a "<!--" in a match, or at a "<!--" that a match holds only a part of. Then the
-        // protected part holds that match.
+        // at a "<!--" in a match, or at a "<!--" that a match holds only a part of. A match can also
+        // hold only a part of the end of a comment. Then the protected part holds that match.
         //
         // DOMParser runs no script and loads nothing. It reads the content of a noscript element as
         // markup, but a page and the editor read it as raw text. There the filter also gives back the
@@ -1929,6 +1935,20 @@ jQuery(function(){
                 }
                 return "";
             };
+            // The text of the comment that a browser leaves open at the end of the text, or null.
+            // DOMParser reads the text with the marker after it, as in open_comment.
+            var open_text = function(text, marker){
+                var texts = browser_comments(text + marker);
+                for(var i = 0; i < texts.length; i++){
+                    if(texts[i].slice(-marker.length) === marker) return texts[i].slice(0, -marker.length);
+                }
+                return null;
+            };
+            // The "!" and "-" characters at the end of the part, when the text after the part goes on
+            // to the ">" of the end of a comment, or "".
+            var comment_end_start = function(part, after){
+                return /^[!-]*>/.test(after) ? /[!-]*$/.exec(part)[0] : "";
+            };
             editor.on("BeforeSetContent", function(e){
                 if(typeof e.content !== "string") return;
                 var parts = [], protect_comments = [];
@@ -1951,34 +1971,78 @@ jQuery(function(){
                 // lists those markers.
                 var heads = Object.create(null), whole = [];
                 var as_whole = function(text){ return whole[whole.push(markers.marker_for(parts, text)) - 1]; };
+                // Two matches can share a "<!--": the first match ends with its first characters, and
+                // the match after it starts with the rest. The first match then writes the whole "<!--".
+                // taken gives the number of characters that it took from the match after it.
+                // A match can also hold only a part of the end of a comment, "-->" or "--!>". When the
+                // match ends with the first characters of that end, the copy writes those characters
+                // after the marker, and DOMParser reads the end. When the match starts with the last
+                // characters of that end, the copy writes them before the marker. The protected part
+                // of that comment then goes on to the end of the match. ends lists those matches.
+                var taken = Object.create(null), ends = [];
                 copy = copy.replace(marker_and_edges, function(found, first, letters, after, at){
                     first = first || "";
                     var marker = found.slice(first.length, found.length - after.length), part = markers.as_written(marker, parts);
-                    var before = function(){ return markers.as_written(copy.slice(0, at), parts); };
+                    // The text of the content between the copy before the match and the part.
+                    var skipped = part.slice(0, taken[marker] || 0);
+                    if(skipped){
+                        part = part.slice(skipped.length);
+                        marker = markers.marker_for(parts, part);
+                    }
+                    var before = function(){ return markers.as_written(copy.slice(0, at), parts) + skipped; };
+                    // The marker right after the text, and the text of the content after the part.
+                    var follower = after.slice(-1) === ">" ? null : markers.at_start(copy.slice(at + found.length));
+                    var follower_text = follower ? markers.as_written(follower, parts) : "", ahead = after + follower_text;
                     var joined = first !== "" && first + part.slice(0, 4 - first.length) === "<!--" &&
                         browser_comments(before() + "<!--" + marker).indexOf(marker) !== -1;
-                    // left stays in the copy before the markers.
-                    var left = joined ? "" : first, text = joined ? first + part : part;
-                    var rest = comment_start_rest(part, after);
-                    var start = open_comment(function(){ return before() + left; }, text + rest, marker);
-                    if(start === -1) return joined ? as_whole(text) + after : found;
-                    // The "<!--" of the copy holds the rest only when the comment starts at the end of the text.
-                    var in_comment = text.slice(start + 4), used = start + 4 > text.length ? rest.length : 0, next = after.slice(used);
-                    // A browser ends "<!-->" and "<!--->" at once.
-                    var end = in_comment.length < 2 && /^-?>/.exec(in_comment + next);
-                    if(end){
-                        used += end[0].length - in_comment.length;
-                        return left + as_whole(text + after.slice(0, used)) + after.slice(used);
+                    // The end of a comment that the part holds the last characters of. A browser leaves
+                    // a comment with text open before the part, and ends it at the ">" of closing. A
+                    // comment with no text ends at a ">" or a "->" that the match holds whole.
+                    var closing = joined ? null : /^-?!?>/.exec(part), open = closing && open_text(before() + first, marker);
+                    if(open && browser_comments(before() + first + closing[0] + marker).join("").indexOf(marker) !== -1) open = null;
+                    var out = "";
+                    if(open){
+                        out = first + closing[0];
+                        skipped += out;
+                        first = "";
+                        part = part.slice(closing[0].length);
+                        marker = markers.marker_for(parts, part);
                     }
-                    // A later match can hold that end. The marker of the tail hides it from DOMParser,
-                    // so such a match stays one marker.
-                    if(in_comment.length < 2 && /^-?>/.test(in_comment + next + markers.as_written(copy.slice(at + found.length), parts))) return found;
-                    var head = markers.marker_for(parts, text.slice(0, start)), tail = markers.marker_for(parts, in_comment);
-                    heads[tail] = head;
-                    return left + head + "<!--" + tail + next;
+                    // The text that takes the place of the part, and the text after it.
+                    var written = (function(){
+                        // left stays in the copy before the markers.
+                        var left = joined ? "" : first, text = joined ? first + part : part;
+                        var rest = comment_start_rest(part, ahead), shown;
+                        var start = open_comment(function(){ return before() + left; }, text + rest, marker);
+                        if(start === -1){
+                            if(joined) return [as_whole(text), after];
+                            shown = comment_end_start(part, ahead);
+                            return [left + (shown ? markers.marker_for(parts, part.slice(0, part.length - shown.length)) : marker) + shown, after];
+                        }
+                        // The "<!--" of the copy holds the rest only when the comment starts at the end of the text.
+                        var in_comment = text.slice(start + 4), used = start + 4 > text.length ? rest.length : 0, next = after.slice(used);
+                        // The rest can go on in the match after the text.
+                        var from_follower = Math.max(0, used - after.length);
+                        // A browser ends "<!-->" and "<!--->" at once.
+                        var end = in_comment.length < 2 && /^-?>/.exec(in_comment + next);
+                        if(end){
+                            used += end[0].length - in_comment.length;
+                            return [left + as_whole(text + after.slice(0, used)), after.slice(used)];
+                        }
+                        // A later match can hold that end. The marker of the tail hides it from DOMParser,
+                        // so such a match stays one marker.
+                        if(in_comment.length < 2 && /^-?>/.test(in_comment + next + markers.as_written(copy.slice(at + found.length), parts).slice(from_follower))) return [first + marker, after];
+                        shown = comment_end_start(in_comment, next + follower_text.slice(from_follower));
+                        var head = markers.marker_for(parts, text.slice(0, start)), tail = markers.marker_for(parts, in_comment.slice(0, in_comment.length - shown.length));
+                        heads[tail] = head;
+                        if(from_follower) taken[follower] = from_follower;
+                        return [left + head + "<!--" + tail + shown, next];
+                    })();
+                    if(open) ends.push({marker: markers.at_start(written[0]), text: open, length: closing[0].length, own: written[0].length});
+                    return out + written[0] + written[1];
                 });
                 var texts = browser_comments(copy).filter(function(text){ return text.search(markers.found) !== -1; });
-                if(!texts.length && !whole.length) return;
+                if(!texts.length && !whole.length && !ends.length) return;
                 // The number of comments of each text in the content.
                 var in_content = Object.create(null), found = [];
                 tinymce.each(browser_comments(e.content), function(text){ in_content[text] = (in_content[text] || 0) + 1; });
@@ -2009,10 +2073,34 @@ jQuery(function(){
                     var at = copy.indexOf(marker);
                     found.push({start: at, end: at + marker.length, rest: ""});
                 });
-                // The protected parts in the order of the copy.
-                found.sort(function(a, b){ return a.start - b.start; });
-                var content = "", at = 0;
+                // A comment that ends before the rest of a match: the text of that comment gives its
+                // start in the copy, and the protected part goes on to the end of the match.
+                tinymce.each(ends, function(end){
+                    var at = copy.indexOf(end.marker), to = at - end.length;
+                    for(var s = to < 4 ? -1 : copy.lastIndexOf("<!--", to - 4); s >= 0; s = s > 0 ? copy.lastIndexOf("<!--", s - 1) : -1){
+                        var read = as_read(markers.as_written(copy.slice(s + 4, to), parts));
+                        if(read.length > end.text.length) break;
+                        if(read !== end.text) continue;
+                        var head = heads[markers.at_start(copy.slice(s + 4))];
+                        found.push({start: head ? s - head.length : s, end: at + end.own, rest: ""});
+                        break;
+                    }
+                });
+                // The protected parts in the order of the copy. Two parts can hold the same text of the
+                // copy, for example a comment and that comment with the match after its end. They
+                // become one part.
+                found.sort(function(a, b){ return a.start - b.start || a.end - b.end; });
+                var content = "", at = 0, kept = [];
                 tinymce.each(found, function(comment){
+                    var last = kept[kept.length - 1];
+                    if(!last || comment.start >= last.end){
+                        kept.push(comment);
+                    } else if(comment.end > last.end){
+                        last.end = comment.end;
+                        last.rest = comment.rest;
+                    }
+                });
+                tinymce.each(kept, function(comment){
                     var written = as_written(copy.slice(comment.start, comment.end)) + comment.rest;
                     content += copy.slice(at, comment.start) + "<!--mce:protected " + encoded(written) + "-->";
                     at = comment.end;
