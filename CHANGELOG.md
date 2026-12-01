@@ -30,6 +30,10 @@ A match of a `protect` pattern can end with the first characters of a tag name, 
 
 An undo no longer breaks a match. With more than one `protect` pattern, a pattern no longer matches in a match of an earlier pattern. A later pattern reads such a match as one character, so its match can hold it. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
 
+### Fix: a text editor keeps a processing instruction at the root of its content
+
+An undo no longer loses a processing instruction at the root of the content, for example `<?x d?>` between two paragraphs. A second save no longer adds an empty paragraph after it. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
 ### Fix: a text editor gives back each part that the protect setting keeps
 
 A part in raw text or in an attribute value no longer comes back as an escaped `<!--mce:protected` comment. Raw text is the text of a script, a text area or a similar element. There the part comes back as it was written. An attribute value gets the part with the encoding of an attribute value. [#30](https://github.com/owen2345/camaleon_editor/pull/30).

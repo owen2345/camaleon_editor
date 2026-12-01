@@ -87,6 +87,15 @@ source view.
 - A text editor ends a script at the same closing tag as a browser.
 - TinyMCE 4.7.4 or later is necessary. The gem requires it from `tinymce-rails`.
 
+### Processing instructions
+
+On a page that loads the grid editor, each text editor keeps a processing instruction at the root
+of its content. An example is `<?x d?>` between two paragraphs.
+
+- An undo gives the processing instruction back. Without the plugin, TinyMCE loses it in a browser
+  that makes a node of a processing instruction.
+- A second save adds no empty paragraph after it.
+
 ### Parts that the protect setting keeps
 
 A page can give a text editor the `protect` setting of TinyMCE: a list of patterns, for example

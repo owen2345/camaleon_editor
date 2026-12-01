@@ -2727,6 +2727,41 @@ jQuery(function(){
             });
         }
 
+        // A processing instruction at the root of the content gets two repairs, in each text editor.
+        //
+        // An undo level holds the markup of each node at the root of the document. The editor writes
+        // an element, a text and a comment there, and leaves out each other node. A browser can make
+        // a node of a processing instruction, and an undo then loses that node. For this reason, the
+        // level of a document with such a node gets the raw content of the editor, which holds each
+        // node. The editor makes a level in fragments for a document with a frame. Such a level
+        // becomes a level with content.
+        //
+        // The editor writes a line break after each processing instruction. At the next read, its
+        // parser keeps that line break as a space when no block comes after it, for example before
+        // a comment. It puts the space in a paragraph of its own, and then removes the space. The
+        // save thus adds an empty paragraph that nobody wrote. The parser gives that text to the
+        // filter with no characters, and the filter removes its paragraph. A paragraph of the
+        // content has no such text, and stays.
+        var root_instructions_kept = function(editor){
+            editor.on("BeforeAddUndo", function(e){
+                if(e.isDefaultPrevented()) return;
+                var nodes = editor.getBody().childNodes, found = false;
+                for(var i = 0; i < nodes.length && !found; i++) found = nodes[i].nodeType === 7;
+                if(!found) return;
+                tinymce.util.Tools.extend(e.level, {type: "complete", fragments: null, content: editor.getContent({format: "raw", no_events: true})});
+            });
+            editor.on("PreInit", function(){
+                editor.parser.addNodeFilter("#text", function(nodes){
+                    for(var i = 0; i < nodes.length; i++){
+                        var text = nodes[i], block = text.parent;
+                        if(text.value !== "" || !block || !block.prev || block.prev.type !== 7) continue;
+                        if(block.firstChild !== text || (text.next && (text.next.name !== "br" || text.next.next))) continue;
+                        block.remove();
+                    }
+                });
+            });
+        }
+
         // The field has a third writer. Before the page unloads, each text editor writes its raw
         // content into its field: the markup of the editor, with each script under the type that
         // the editor gives it. If the author cancels the unload at the unsaved-changes prompt, the
@@ -2756,7 +2791,7 @@ jQuery(function(){
             });
         }
 
-        // Each text editor of the page gets the twelve hooks when TinyMCE adds it, before it reads its
+        // Each text editor of the page gets the thirteen hooks when TinyMCE adds it, before it reads its
         // settings. The hooks of core do not reach each editor. The settings hook runs when core
         // makes its settings, and the editor hooks run from the setup of those settings. A page can
         // add its own lists to the settings of core, pass its own setup, or set up an editor
@@ -2772,6 +2807,7 @@ jQuery(function(){
             protected_parts_kept(added.editor);
             page_break_separators_kept(added.editor);
             undo_levels_without_marks(added.editor);
+            root_instructions_kept(added.editor);
             content_at_unload(added.editor);
             grid_takes_text_editor(added.editor);
         });
