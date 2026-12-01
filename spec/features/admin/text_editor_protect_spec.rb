@@ -536,6 +536,17 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
     end
 
+    # A browser ends "<!--->" at once. The first match holds the "<!---" of that comment, and the
+    # next match holds its ">". That match also starts the comment after it.
+    it 'gives back the ">" of an empty comment at the start of a match that starts a comment' do
+      set_up_text_editors(%w[ends], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<!---/g, />@@\\w+<!--/g]})
+      JS
+      content = '<p>@@a<!--->@@b<!-- y --></p><p>c</p>'
+
+      expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
+    end
+
     # A browser reads the text from "<?" to the next ">" as one comment. A "<!--" in that text starts
     # no comment.
     context 'with a match that holds a "<!--" after "<?"' do
