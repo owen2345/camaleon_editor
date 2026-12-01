@@ -1551,7 +1551,7 @@ jQuery(function(){
                 //
                 // The sanitizer writes the end of each comment as "-->", also an end "--!>". It
                 // removes the empty comment "<!---->". It reads no empty comment in "<!-->" or
-                // "<!--->": it writes that text encoded, or as one comment up to the end of a later
+                // "<!--->". It writes that text encoded, or as one comment up to the end of a later
                 // comment.
                 //
                 // With media_filter_html false, the markup is the content as it was written. There
