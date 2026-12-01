@@ -2747,6 +2747,12 @@ jQuery(function(){
         // The editor makes a level in fragments for a document with a frame, and writes it back
         // node by node. Such a level becomes a level with content, which gets a raw write.
         //
+        // Two levels can have the same content, and only one of them a processing instruction.
+        // Thus the listener does not search the levels for the content of a write. Each level tells
+        // the listener when the editor reads its content. The editor reads the content of a level
+        // right before it writes that content. Thus the level of the last read is the level of the
+        // write.
+        //
         // The editor writes a line break after each processing instruction. At the next read, its
         // parser keeps that line break as a space when no block comes after it, for example before
         // a comment. It puts the space in a paragraph of its own, and then removes the space. The
@@ -2761,23 +2767,29 @@ jQuery(function(){
         // order that the content decides. Thus the filter puts a paragraph back when the "br" of
         // that paragraph comes in the later call.
         var root_instructions_kept = function(editor){
+            // The level whose content the editor read last.
+            var read = null;
             editor.on("BeforeAddUndo", function(e){
                 if(e.isDefaultPrevented()) return;
-                var nodes = editor.getBody().childNodes, found = false, level = e.level;
+                var nodes = editor.getBody().childNodes, found = false, level = e.level, content;
                 for(var i = 0; i < nodes.length && !found; i++) found = nodes[i].nodeType === 7;
-                level.with_instructions = null;
-                if(!found) return;
-                if(level.type === "fragmented") tinymce.util.Tools.extend(level, {type: "complete", fragments: null, content: level.fragments.join("")});
-                level.with_instructions = editor.getContent({format: "raw", no_events: true});
+                if(found && level.type === "fragmented") tinymce.util.Tools.extend(level, {type: "complete", fragments: null, content: level.fragments.join("")});
+                content = level.content;
+                Object.defineProperty(level, "content", {
+                    configurable: true,
+                    enumerable: true,
+                    get: function(){
+                        read = level;
+                        return content;
+                    },
+                    set: function(value){ content = value; }
+                });
+                level.with_instructions = found ? editor.getContent({format: "raw", no_events: true}) : null;
             });
             editor.on("BeforeSetContent", function(e){
-                if(e.format !== "raw" || typeof e.content !== "string" || !editor.undoManager) return;
-                var levels = editor.undoManager.data;
-                for(var i = levels.length - 1; i >= 0; i--){
-                    if(!levels[i].with_instructions || levels[i].content !== e.content) continue;
-                    e.content = levels[i].with_instructions;
-                    return;
-                }
+                var level = read, written = level && level.with_instructions && e.format === "raw" && level.content === e.content;
+                read = null;
+                if(written) e.content = level.with_instructions;
             }, true);
             editor.on("PreInit", function(){
                 // args is the same object in each call of one read. content_breaks gives each "br" of

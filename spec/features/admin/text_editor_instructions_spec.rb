@@ -25,6 +25,68 @@ RSpec.describe 'a processing instruction at the root of a text editor', :js do
     JS
   end
 
+  # The content that the text editor of the post returns after it gets the markup, gets a new paragraph,
+  # undoes that change and does it again.
+  def after_a_redo(markup)
+    page.evaluate_script(<<~JS, markup)
+      (function(markup){
+        var editor = #{POST_TEXT_EDITOR};
+        editor.setContent(markup);
+        editor.undoManager.clear();
+        editor.undoManager.add();
+        editor.getBody().appendChild(editor.getDoc().createElement('p')).textContent = 'c';
+        editor.undoManager.add();
+        editor.undoManager.undo();
+        editor.undoManager.redo();
+        return editor.getContent();
+      })(arguments[0])
+    JS
+  end
+
+  # The content that the text editor of the post returns after it gets the markup and two changes, each
+  # a new paragraph. The editor writes the level before the first change back between them. The paste
+  # plugin makes a link of a pasted URL in that way.
+  def after_two_changes_with_the_level_before_between(markup)
+    page.evaluate_script(<<~JS, markup)
+      (function(markup){
+        var editor = #{POST_TEXT_EDITOR};
+        var added = function(text){
+          return function(){ editor.getBody().appendChild(editor.getDoc().createElement('p')).textContent = text; };
+        };
+        editor.setContent(markup);
+        editor.undoManager.clear();
+        editor.undoManager.add();
+        editor.undoManager.extra(added('e'), added('f'));
+        return editor.getContent();
+      })(arguments[0])
+    JS
+  end
+
+  # The contents that the text editor of the post returns at the third and at the first of four undo
+  # levels, after an undo to each. The first level has the markup. The third level has the content
+  # "without", which is the markup without its processing instruction.
+  def at_two_undo_levels_with_the_same_content(markup, without)
+    page.evaluate_script(<<~JS, markup, without)
+      (function(markup, without){
+        var editor = #{POST_TEXT_EDITOR}, manager = editor.undoManager;
+        editor.setContent(markup);
+        manager.clear();
+        manager.add();
+        editor.setContent('<p>b</p>');
+        manager.add();
+        editor.setContent(without);
+        manager.add();
+        editor.setContent(without + '<p>c</p>');
+        manager.add();
+        manager.undo();
+        var third = editor.getContent();
+        manager.undo();
+        manager.undo();
+        return [third, editor.getContent()];
+      })(arguments[0], arguments[1])
+    JS
+  end
+
   # The content that the text editor of the post returns after it gets the markup, and gets its own
   # read of that markup again.
   def after_a_second_save(markup)
@@ -71,6 +133,26 @@ RSpec.describe 'a processing instruction at the root of a text editor', :js do
     content = '<p>a</p><?x d?><p><iframe src="about:blank"></iframe></p>'
 
     expect(after_an_undo(content).delete("\n")).to eq(content)
+  end
+
+  it 'gives back the processing instruction after a redo' do
+    content = '<p>a</p><?x d?><p>b</p>'
+
+    expect(after_a_redo(content).delete("\n")).to eq("#{content}<p>c</p>")
+  end
+
+  it 'keeps the processing instruction when the editor writes the level before back between two changes' do
+    content = '<p>a</p><?x d?><p>b</p>'
+
+    expect(after_two_changes_with_the_level_before_between(content).delete("\n")).to eq("#{content}<p>f</p>")
+  end
+
+  # Two undo levels can have the same content, the first with the processing instruction and a later
+  # level without it. Each level gets back only the nodes that it had.
+  it 'gives back the processing instruction only at the undo level that had it' do
+    answer = at_two_undo_levels_with_the_same_content('<p>a</p><?x d?>', '<p>a</p>')
+
+    expect(answer.map { |content| content.delete("\n") }).to eq(['<p>a</p>', '<p>a</p><?x d?>'])
   end
 
   # At the first key, TinyMCE compares the first undo level with a level that it makes from the
