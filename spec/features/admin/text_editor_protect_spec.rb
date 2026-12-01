@@ -1077,7 +1077,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
 
     # At an undo, a marker of letters takes the place of the comment of the protect setting in a copy.
-    # The search of a later pattern reads the content as it was written, so those letters start no match.
+    # The search of a later pattern reads one character in that place, so those letters start no match.
     it 'gives back a match as before the change with a later pattern that can start in a marker' do
       set_up_text_editors(%w[two], <<~JS)
         cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /[a-z]{2}@\\w+/g]})
@@ -1103,8 +1103,8 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       end
     end
 
-    # A marker of letters takes the place of a match in a copy. The search of a later pattern reads the
-    # content as it was written, so those letters start no match. The HTML comment of the content
+    # A marker of letters takes the place of a match in a copy. The search of a later pattern reads one
+    # character in that place, so those letters start no match. The HTML comment of the content
     # checks the listener of the comments too.
     it 'gives back a match before a later match that can start in its marker as it was written' do
       set_up_text_editors(%w[two], <<~JS)
@@ -1115,9 +1115,9 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content, id: 'two').delete("\n")).to eq(content)
     end
 
-    # The later pattern can start with a "z", the last letter of a marker. Its search reads the content
-    # as it was written, and finds the match after the earlier match. Without its protect comment, the
-    # editor removes the unknown tag of that match.
+    # The later pattern can start with a "z", the last letter of a marker. Its search reads one
+    # character in the place of the earlier match, and finds the match after it. Without its protect
+    # comment, the editor removes the unknown tag of that match.
     it 'gives back a later match after a marker that the later pattern can start in as it was written' do
       set_up_text_editors(%w[two], <<~JS)
         cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /z?@<[^>]*>/g]})
@@ -1127,17 +1127,47 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content, id: 'two').delete("\n")).to eq(content)
     end
 
-    # With the "u" flag, an emoji is one character of two code units. At the first emoji, the match of
-    # the later pattern ends in the earlier match, so it does not count. The search goes on after that
-    # emoji, and finds the match at the second emoji.
-    it 'gives back the matches as they were written when a later pattern with the "u" flag starts at an emoji' do
+    # With the "u" flag, an emoji is one character of two code units. The later pattern has an empty
+    # match before each emoji. The search goes on after the whole emoji, so it does not find the same
+    # match again.
+    it 'goes on after an emoji when a later pattern with the "u" flag has an empty match before it' do
       set_up_text_editors(%w[two], <<~JS)
-        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, new RegExp(String.fromCodePoint(0x1F600) + '(?:<%|<[^>]*>)', 'gu')]})
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, new RegExp('(?=' + String.fromCodePoint(0x1F600) + ')', 'gu')]})
       JS
       emoji = 0x1F600.chr(Encoding::UTF_8)
-      content = "<p>#{emoji}<% x %> #{emoji}<x-y></p>"
+      content = "<p>#{emoji}<% x %> #{emoji}</p>"
 
       expect(through_the_text_editor(content, id: 'two').delete("\n")).to eq(content)
+    end
+
+    # A later pattern reads one character in the place of an earlier match. Thus "[\s\S]*?" and "[^>]*"
+    # go through that match, also when it holds the end of the later pattern or a ">".
+    {
+      '[/<%[\\s\\S]*?%>/g, /\\[raw\\][\\s\\S]*?\\[\\/raw\\]/g]' => '<p>[raw]<x-y> <%= "[/raw]" %> </x-y>[/raw]</p>',
+      '[/<%[\\s\\S]*?%>/g, /<\\/?x-y[^>]*>/g]' => '<p><x-y a="<%= a > b %>">c</x-y></p>'
+    }.each do |patterns, content|
+      it "gives back #{content} as it was written with protect: #{patterns}" do
+        set_up_text_editors(%w[two], "cama_get_tinymce_settings({selector: selector, protect: #{patterns}})")
+
+        expect(through_the_text_editor(content, id: 'two').delete("\n")).to eq(content)
+      end
+    end
+
+    # The later pattern can end with a "<". Its search does not read the "<" of the earlier match, so
+    # its match is "@@a", and the editor has one protect comment for each match.
+    it 'writes a later match that can end with the first character of an earlier match' do
+      set_up_text_editors(%w[two], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /@@\\w+<?/g]})
+      JS
+      answer = page.evaluate_script(<<~JS)
+        (function(){
+          var editor = tinymce.get('two');
+          editor.setContent('<p>@@a<% x %> c</p>');
+          return [editor.getBody().innerHTML.split('mce:protected').length - 1, editor.getContent()];
+        })()
+      JS
+
+      expect(answer).to eq([2, '<p>@@a<% x %> c</p>'])
     end
 
     # In the text of a paragraph, the form of the protect comment with "&lt;" and "&gt;" is text of the
@@ -1151,9 +1181,9 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content, id: 'two').delete("\n")).to eq(content)
     end
 
-    # A marker of letters takes the place of a match in a copy. The search of a later pattern reads the
-    # content as it was written. Here that content has no match of the later pattern, so the author
-    # still sees "[a" and "b]" in the editor.
+    # A marker of letters takes the place of a match in a copy. The search of a later pattern reads one
+    # character in that place, and "\w" does not match it. Thus the later pattern has no match, and
+    # the author still sees "[a" and "b]" in the editor.
     it 'leaves the text around a match in the editor when only the marker makes a later pattern match' do
       set_up_text_editors(%w[two], <<~JS)
         cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /\\[\\w+\\]/g]})
@@ -1186,15 +1216,22 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(answer).to eq([2, '<p>@@a<% x %> c</p>'])
     end
 
-    # The lookahead of the later pattern reads the "<" of the earlier match after it. Without its protect
-    # comment, the editor removes the unknown tag of that match.
-    it 'gives back a later match whose lookahead reads the earlier match after it as it was written' do
+    # A later pattern reads one character in the place of an earlier match. Thus its lookahead does not
+    # read the "<" of that match, and the later pattern has no match. The editor removes the unknown
+    # tag, which has no protect comment.
+    it 'writes no protect comment for a later pattern whose lookahead reads an earlier match' do
       set_up_text_editors(%w[two], <<~JS)
         cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /<x-y>(?=<)/g]})
       JS
-      content = '<p>a <x-y><% x %> b</p>'
+      answer = page.evaluate_script(<<~JS)
+        (function(){
+          var editor = tinymce.get('two');
+          editor.setContent('<p>a <x-y><% x %> b</p>');
+          return [editor.getBody().innerHTML.split('mce:protected').length - 1, editor.getContent()];
+        })()
+      JS
 
-      expect(through_the_text_editor(content, id: 'two').delete("\n")).to eq(content)
+      expect(answer).to eq([1, '<p>a <% x %> b</p>'])
     end
 
     # The content has no letter after "foo", so the later pattern has no match there. The letters of a

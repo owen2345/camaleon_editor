@@ -28,7 +28,7 @@ A match of a `protect` pattern can end with the first characters of a tag name, 
 
 ### Fix: the protect setting writes each match one time
 
-An undo no longer breaks a match. With more than one `protect` pattern, a pattern no longer matches in a match of an earlier pattern. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+An undo no longer breaks a match. With more than one `protect` pattern, a pattern no longer matches in a match of an earlier pattern. A later pattern reads such a match as one character, so its match can hold it. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
 
 ### Fix: a text editor gives back each part that the protect setting keeps
 

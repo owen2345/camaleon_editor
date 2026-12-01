@@ -125,6 +125,10 @@ A match also comes back after an undo. With more than one pattern, a pattern doe
 match of an earlier pattern. A match that holds a match of an earlier pattern comes back as it was
 written, with that match.
 
+A later pattern reads one character, U+FFFC, in the place of each match of an earlier pattern. Thus
+`[\s\S]*?` and `[^>]*` go through such a match, and `\w` does not. A lookahead or a lookbehind
+cannot read the text of that match.
+
 Limits:
 
 - A `<!--` in a match starts a comment only when the content after the match ends that comment.
