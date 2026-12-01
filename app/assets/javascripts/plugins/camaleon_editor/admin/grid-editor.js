@@ -1992,37 +1992,6 @@ jQuery(function(){
             });
         };
 
-        // TinyMCE runs each pattern of the protect setting over the whole content. A pattern can then
-        // match in the comment that an earlier pattern wrote, and the read gives back the match broken.
-        // An undo writes the markup of the editor again, with the comments, and the patterns run again.
-        // For this reason, the listener writes the comments in place of TinyMCE. It hides each comment
-        // of the protect setting, and writes each match as a marker, one pattern after the other. Then
-        // it writes each marker as the comment that TinyMCE writes.
-        //
-        // A match of a later pattern can hold a whole hidden comment, for example when the editor
-        // changed the markup around it. Its part then gets the match of that comment, not the comment.
-        // Otherwise the read gives back the comment, and the match is lost.
-        //
-        // Before the listener writes the comments, tag_ends_given_back takes the start or the end
-        // of a tag out of each match. Then instructions_kept writes each processing instruction
-        // with a match as one part.
-        //
-        // TinyMCE reads the setting after PostRender and adds its listener. At PostRender, the setting
-        // becomes an empty list, and the listener goes where TinyMCE adds its listener. When the
-        // editor is removed, the setting gets the patterns back. Core can make a new editor from the
-        // settings of a removed editor, for example at the drop of a custom field.
-        //
-        // PROTECTED_COMMENT finds the comment in each form that the markup of the editor has. Each form
-        // has its own end: the part of a comment holds a "-->" of its match as "--%3E".
-        //
-        // Limit: the fullpage plugin reads the empty list, and writes no match as a comment before it
-        // splits the page. A match that holds "<body" or "</body" can then split it at the wrong place.
-        var PROTECTED_COMMENT = new RegExp([
-            "<!--mce:protected [\\w@*+\\-.\\/%]*?-->",
-            "&lt;!--mce:protected [\\w@*+\\-.\\/%]*?--&gt;",
-            "%3C%21--mce%3Aprotected%20[\\w@*+\\-.\\/%]*?--%3E",
-            "%26lt%3B%21--mce%3Aprotected%20[\\w@*+\\-.\\/%]*?--%26gt%3B"
-        ].join("|"), "g");
         // Gives the function that writes a hidden comment of the copy as its match. hidden gives the
         // markers of the comments of the protect setting in the copy. matches_protected_once and
         // protected_comments_kept use that function.
@@ -2060,6 +2029,38 @@ jQuery(function(){
                 return comment.replace(form, function(found, part){ return unescape(part); });
             };
         };
+
+        // TinyMCE runs each pattern of the protect setting over the whole content. A pattern can then
+        // match in the comment that an earlier pattern wrote, and the read gives back the match broken.
+        // An undo writes the markup of the editor again, with the comments, and the patterns run again.
+        // For this reason, the listener writes the comments in place of TinyMCE. It hides each comment
+        // of the protect setting, and writes each match as a marker, one pattern after the other. Then
+        // it writes each marker as the comment that TinyMCE writes.
+        //
+        // A match of a later pattern can hold a whole hidden comment, for example when the editor
+        // changed the markup around it. Its part then gets the match of that comment, not the comment.
+        // Otherwise the read gives back the comment, and the match is lost.
+        //
+        // Before the listener writes the comments, tag_ends_given_back takes the start or the end
+        // of a tag out of each match. Then instructions_kept writes each processing instruction
+        // with a match as one part.
+        //
+        // TinyMCE reads the setting after PostRender and adds its listener. At PostRender, the setting
+        // becomes an empty list, and the listener goes where TinyMCE adds its listener. When the
+        // editor is removed, the setting gets the patterns back. Core can make a new editor from the
+        // settings of a removed editor, for example at the drop of a custom field.
+        //
+        // PROTECTED_COMMENT finds the comment in each form that the markup of the editor has. Each form
+        // has its own end: the part of a comment holds a "-->" of its match as "--%3E".
+        //
+        // Limit: the fullpage plugin reads the empty list, and writes no match as a comment before it
+        // splits the page. A match that holds "<body" or "</body" can then split it at the wrong place.
+        var PROTECTED_COMMENT = new RegExp([
+            "<!--mce:protected [\\w@*+\\-.\\/%]*?-->",
+            "&lt;!--mce:protected [\\w@*+\\-.\\/%]*?--&gt;",
+            "%3C%21--mce%3Aprotected%20[\\w@*+\\-.\\/%]*?--%3E",
+            "%26lt%3B%21--mce%3Aprotected%20[\\w@*+\\-.\\/%]*?--%26gt%3B"
+        ].join("|"), "g");
         var matches_protected_once = function(editor){
             var patterns = editor.settings.protect;
             if(!patterns) return;
