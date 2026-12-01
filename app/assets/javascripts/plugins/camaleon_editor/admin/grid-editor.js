@@ -1672,10 +1672,12 @@ jQuery(function(){
         // A marker takes the place of a match of the protect setting in a copy of the content. It has
         // only letters: the prefix, the number of the match in letters, and "z". Thus a marker cannot
         // end a comment or a tag. The prefix has random letters, so that the content cannot spell it.
-        // A browser reads a "<" and a letter as the start of a tag. With as_text, the marker of a part
-        // that starts with no letter starts with "0", because a browser reads a "<" before that part
-        // as text. A part that starts with "!", "/" or "?" keeps the letters: a browser reads a "<"
-        // and that character as markup up to a ">".
+        //
+        // A browser reads a "<" and a letter as the start of a tag. It reads a "<" before a part that
+        // starts with no letter as text. Thus with as_text, the marker of such a part starts with "0".
+        // A part that starts with "!", "/" or "?" keeps the letters: a "<" before it starts markup
+        // that ends at a ">".
+        //
         // A match of a later pattern can hold a marker. Its part then holds the earlier match. A match
         // that starts or ends in a marker does not count: it would break the marker, and the read would
         // lose the earlier match. The search then goes on at the next character.
@@ -1846,6 +1848,7 @@ jQuery(function(){
         // in the title or the style of an svg. There a filter of protected_parts_kept gives back the
         // part as it was written. The protected part writes each character as a "%" code, so that
         // protected_parts_kept can tell it from a match.
+        //
         // A browser can end a comment in a match, for example at a "-->". Thus the listener keeps a
         // comment only when DOMParser also reads that comment in the content. A comment can also start
         // at a "<!--" in a match, or at a "<!--" that a match holds only a part of. A match can also
@@ -1944,8 +1947,8 @@ jQuery(function(){
                 }
                 return null;
             };
-            // The "!" and "-" characters at the end of the part, when the text after the part goes on
-            // to the ">" of the end of a comment, or "".
+            // The "!" and "-" characters at the end of the part, or "". Those characters count only
+            // when the text after the part goes on to a ">", as in the end of a comment.
             var comment_end_start = function(part, after){
                 return /^[!-]*>/.test(after) ? /[!-]*$/.exec(part)[0] : "";
             };
@@ -1974,6 +1977,7 @@ jQuery(function(){
                 // Two matches can share a "<!--": the first match ends with its first characters, and
                 // the match after it starts with the rest. The first match then writes the whole "<!--".
                 // taken gives the number of characters that it took from the match after it.
+                //
                 // A match can also hold only a part of the end of a comment, "-->" or "--!>". When the
                 // match ends with the first characters of that end, the copy writes those characters
                 // after the marker, and DOMParser reads the end. When the match starts with the last
