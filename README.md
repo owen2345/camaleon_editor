@@ -154,6 +154,9 @@ Limits:
   into its head and its body. A match in the head comes back as it was written, but an uppercase
   tag name in it comes back in lowercase. A match that holds `<body` or `</body` can split the page
   at the wrong place.
+- TinyMCE reads the text `<!--mce:protected …-->` in the content as a comment of the `protect`
+  setting, and gives back its match. In a match, that text comes back as it was written. A match
+  that holds such a comment gets the match of that comment only at an undo.
 - A style change in the editor, for example an alignment, loses a match in that style attribute.
 - With `media_filter_html: true`, the media plugin writes each style attribute of media content
   again. A match that is a whole declaration then comes back as the escaped comment, and a match

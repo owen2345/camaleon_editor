@@ -1998,7 +1998,13 @@ jQuery(function(){
         // Gives the function that writes a hidden comment of the copy as its match. hidden gives the
         // markers of the comments of the protect setting in the copy. matches_protected_once and
         // protected_comments_kept use that function.
-        var hidden_matches = function(editor, hidden, copy){
+        //
+        // Only a raw write, for example an undo, gives the markup of the editor, where such a comment
+        // holds a match. At another write, is_raw is false. The content then holds that comment as
+        // text that somebody wrote, and the function gives it back as it is. A protected part of
+        // protected_comments_kept is no such text: that listener wrote it at this write. Its "%2D"
+        // tells it from other text, and the function writes it as its match at each write.
+        var hidden_matches = function(editor, hidden, copy, is_raw){
             var places = null;
             // The hidden markers in an attribute value and in the text of a text area or a title, as the
             // parser of the editor reads the copy. A browser writes a "<" and a ">" there as "&lt;" and
@@ -2023,6 +2029,7 @@ jQuery(function(){
             // protect setting only in an attribute value and in the text of a text area or a title.
             // Elsewhere it is text of the content, and stays as it is.
             return function(comment, marker){
+                if(!is_raw && comment.indexOf(KEPT_COMMENT) === -1) return comment;
                 var form = PROTECTED;
                 if(comment.indexOf("&lt;") === 0){
                     places = places || encoded_places();
@@ -2040,9 +2047,10 @@ jQuery(function(){
         // of the protect setting, and writes each match as a marker, one pattern after the other. Then
         // it writes each marker as the comment that TinyMCE writes.
         //
-        // A match of a later pattern can hold a whole hidden comment, for example when the editor
-        // changed the markup around it. Its part then gets the match of that comment, not the comment.
-        // Otherwise the read gives back the comment, and the match is lost.
+        // At an undo, a match of a later pattern can hold a whole hidden comment, for example when the
+        // editor changed the markup around it. Its part then gets the match of that comment, not the
+        // comment. Otherwise the read gives back the comment, and the match is lost. At a write that
+        // is not raw, such a comment in a match is text of the match, and stays as it is.
         //
         // Before the listener writes the comments, tag_ends_given_back takes the start or the end
         // of a tag out of each match. Then instructions_kept writes each processing instruction
@@ -2120,10 +2128,10 @@ jQuery(function(){
                 });
                 return written + marked.slice(last);
             };
-            var protect = function(content){
+            var protect = function(content, raw){
                 var comments = [], parts = [];
                 var copy = hidden.marked(content, [PROTECTED_COMMENT], comments);
-                var matched = hidden_matches(editor, hidden, copy);
+                var matched = hidden_matches(editor, hidden, copy, raw);
                 var marked = tag_ends_given_back(editor, markers, sentinels, markers.marked(copy, patterns, parts, [hidden]), parts, function(text){
                     return hidden.as_written(text, comments);
                 });
@@ -2135,7 +2143,7 @@ jQuery(function(){
             editor.on("PostRender", function(){
                 editor.settings.protect = [];
                 editor.on("BeforeSetContent", function(e){
-                    if(typeof e.content === "string") e.content = protect(e.content);
+                    if(typeof e.content === "string") e.content = protect(e.content, e.format === "raw");
                 });
             });
             editor.on("remove", function(){ editor.settings.protect = patterns; });
@@ -2554,11 +2562,11 @@ jQuery(function(){
                 // comment in the copy. For a marker of whole, it also gives the comment in the text
                 // of that marker.
                 //
-                // The text of a match in a protected part can hold a hidden comment, for example after
-                // an undo. The part writes that comment as its match, as matches_protected_once does.
-                // Otherwise the read gives back the comment, and the match is lost. A hidden comment in
-                // the text of a comment of the content stays as it was written.
-                var matched = hidden_matches(editor, hidden, hidden_copy);
+                // At an undo, the text of a match in a protected part can hold a hidden comment. The
+                // part writes that comment as its match, as matches_protected_once does. Otherwise
+                // the read gives back the comment, and the match is lost. A hidden comment in the
+                // text of a comment of the content stays as it was written.
+                var matched = hidden_matches(editor, hidden, hidden_copy, e.format === "raw");
                 var match_written = function(text){ return hidden.as_written(text, protect_comments, matched); };
                 var part_written = function(text){ return hidden.as_written(markers.as_written(text, parts, match_written), protect_comments); };
                 tinymce.each(kept, function(part){
