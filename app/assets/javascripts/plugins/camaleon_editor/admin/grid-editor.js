@@ -1672,12 +1672,17 @@ jQuery(function(){
         // A marker takes the place of a match of the protect setting in a copy of the content. It has
         // only letters: the prefix, the number of the match in letters, and "z". Thus a marker cannot
         // end a comment or a tag. The prefix has random letters, so that the content cannot spell it.
+        // A browser reads a "<" and a letter as the start of a tag. With as_text, the marker of a part
+        // that starts with no letter starts with "0", because a browser reads a "<" before that part
+        // as text. A part that starts with "!", "/" or "?" keeps the letters: a browser reads a "<"
+        // and that character as markup up to a ">".
         // A match of a later pattern can hold a marker. Its part then holds the earlier match. A match
         // that starts or ends in a marker does not count: it would break the marker, and the read would
         // lose the earlier match. The search then goes on at the next character.
-        var match_markers = function(name){
-            var prefix = "mce" + name + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "q";
-            var found = new RegExp(prefix + "([a-j]+)z", "g");
+        var match_markers = function(name, as_text){
+            var letters = "mce" + name + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "");
+            var prefix = letters + "q", text_prefix = "0" + letters + "w";
+            var found = new RegExp((as_text ? "(?:" + prefix + "|" + text_prefix + ")" : prefix) + "([a-j]+)z", "g");
             var markers = {
                 found: found,
                 // Writes each marker back as its part, or as the result of write for its part and the marker.
@@ -1689,7 +1694,8 @@ jQuery(function(){
                 },
                 // Adds the part to parts, and gives its marker.
                 marker_for: function(parts, part){
-                    return prefix + String(parts.push(part) - 1).replace(/\d/g, function(digit){ return "abcdefghij".charAt(digit); }) + "z";
+                    var number = String(parts.push(part) - 1).replace(/\d/g, function(digit){ return "abcdefghij".charAt(digit); });
+                    return (as_text && !/^[a-zA-Z!\/?]/.test(part) ? text_prefix : prefix) + number + "z";
                 },
                 // Writes each match as a marker, and adds the match to parts. The markers of others, a
                 // list of other markers in the content, also stop a match that starts or ends in them.
@@ -1874,7 +1880,7 @@ jQuery(function(){
             // comment holds a match, but it is no comment of the content. A match that cuts a hidden marker
             // does not count, as in matches_protected_once. Here no spec can show it: as_written puts back
             // the hidden markers last, and thus joins a cut hidden marker again.
-            var markers = match_markers("protectedcomment"), hidden = match_markers("protectedcommenthidden");
+            var markers = match_markers("protectedcomment", true), hidden = match_markers("protectedcommenthidden");
             // The start and the end in the copy of the comment with the text "text", or null. The first
             // marker of the text is in the copy only one time. Before that marker, the text is the copy
             // after a "<!--". A text that no "<!--" starts, for example of "<!x>", gives null. After

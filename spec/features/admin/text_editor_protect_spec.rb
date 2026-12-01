@@ -481,6 +481,21 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content, id: 'pieces').delete("\n")).to eq(content)
     end
 
+    # A browser reads a "<" before "<%" as text, so the comment after that match is a comment. The
+    # editor writes that "<" as "&lt;".
+    it 'gives back a comment with a match after a match that follows a "<" as it was written' do
+      answer = through_the_text_editor('<p>x <<% y %> <!-- n <% z %> --></p><p>c</p>')
+
+      expect(answer.delete("\n")).to eq('<p>x &lt;<% y %> <!-- n <% z %> --></p><p>c</p>')
+    end
+
+    it 'gives back a comment that starts at the start of a match that follows a "<" as it was written' do
+      set_up_text_editors(%w[pieces], 'cama_get_tinymce_settings({selector: selector, protect: [/--\\[\\w+\\]/g]})')
+      answer = through_the_text_editor('<p>x <<!--[a] y --></p><p>c</p>', id: 'pieces')
+
+      expect(answer.delete("\n")).to eq('<p>x &lt;<!--[a] y --></p><p>c</p>')
+    end
+
     # A browser reads the text from "<?" to the next ">" as one comment. A "<!--" in that text starts
     # no comment.
     context 'with a match that holds a "<!--" after "<?"' do
