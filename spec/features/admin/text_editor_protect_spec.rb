@@ -319,6 +319,29 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4" />' \
                            "&lt;% \"&lt;b onclick='y'&gt;\" <!-- z %> --></video></p>")
     end
+
+    # A match can hold the last characters of the end of a comment. The protected part is then that
+    # comment and the rest of the match. It can go on with a comment that starts in that match. At a
+    # read with no_events, each comment stays a comment.
+    [
+      ['/>@@\\w+/g', '<!-- n -->@@a'],
+      ['/>@@\\w+<!--/g', '<!-- n -->@@b<!-- y -->']
+    ].each do |pattern, text|
+      it "gives back #{text} in a video as it was written at a read with no_events" do
+        set_up_text_editors(%w[ends], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [#{pattern}], media_filter_html: true})
+        JS
+        answer = page.evaluate_script(<<~JS, %(<p><video><source src="a.mp4">#{text}</video></p>))
+          (function(markup){
+            var editor = tinymce.get('ends');
+            editor.setContent(markup);
+            return editor.getContent({no_events: true});
+          })(arguments[0])
+        JS
+
+        expect(answer).to eq(%(<p><video width="300" height="150"><source src="a.mp4" />#{text}</video></p>))
+      end
+    end
   end
 
   # With media_filter_html false, the media plugin gives back the content of a video as it is.

@@ -1420,18 +1420,13 @@ jQuery(function(){
         // protected_comments_kept writes each character of a comment that it keeps as a "%" code, also
         // each "-" of its "<!--". escape() keeps "-", so the part of a match never holds this code.
         var KEPT_COMMENT = "%2D";
+        // A protected part can also hold text of a match, before, between or after its comments.
+        // protected_comments_kept writes each character of that text as "%u" and four hex digits. A
+        // character of a comment up to U+00FF has two hex digits, so "%u00" marks the text of a match.
+        var KEPT_TEXT = /((?:%u00[0-9A-F]{2})+)/;
         // The end of a comment in the text after its "<!--", as a browser reads it. A browser ends
         // "<!-->" and "<!--->" at once.
         var COMMENT_END = /^-?>|--!?>/;
-        // The start in the text of the first "<!--" whose comment ends at the end of the text, as a
-        // browser reads that comment, or the length of the text.
-        var comment_at_end = function(text){
-            for(var i = text.indexOf("<!--"); i !== -1; i = text.indexOf("<!--", i + 4)){
-                var end = COMMENT_END.exec(text.slice(i + 4));
-                if(end && i + 4 + end.index + end[0].length === text.length) return i;
-            }
-            return text.length;
-        };
         // A browser writes the text of a text area or a title with "&lt;" and "&gt;", also the start
         // and the end of the comment.
         var PROTECTED_ENCODED = /&lt;!--mce:protected ([\w@*+\-.\/%]*)--&gt;/g;
@@ -1537,25 +1532,32 @@ jQuery(function(){
                 // element. Its filter for the data-mce-object attribute makes the element again from
                 // the attributes of the preview. The data-mce-html attribute of the preview gives the
                 // content: its markup, escaped. This filter runs first, because it is added first.
+                //
                 // With media_filter_html true, the media plugin writes that markup again with its
                 // sanitizer, when it gets the content and at each read. The sanitizer encodes the
                 // text and the attribute values. It removes some tags and attributes, also in a match,
                 // but it keeps each comment as it is. In an attribute value, the comment has "&lt;"
                 // and "&gt;". The match goes back encoded there, so that a quote cannot end the value.
-                // In text, the match stays a comment with the guard in its name. After the read,
-                // PostProcess puts back the match as it was written. A read with no_events or in the
-                // tree format gives no PostProcess. There the match goes back now, encoded while
-                // media_filter_html is true, else as it was written. A comment that
-                // protected_comments_kept keeps goes back as it was written, and the sanitizer keeps
-                // its text. The sanitizer writes the end of each comment as "-->", also an end
-                // "--!>". It removes the empty comment "<!---->". It reads no empty comment in
-                // "<!-->" or "<!--->": it writes that text encoded, or as one comment up to the end
-                // of a later comment. When a kept comment starts in a match, the text before the
-                // first "<!--" whose comment ends the part goes back encoded, as each match there.
-                // Otherwise the sanitizer reads the markup of that text as markup.
+                // In text, the match stays a comment with the guard in its name.
+                //
+                // After the read, PostProcess puts back the match as it was written. A read with
+                // no_events or in the tree format gives no PostProcess. There the match goes back now,
+                // encoded while media_filter_html is true, else as it was written.
+                //
+                // A comment that protected_comments_kept keeps goes back as it was written, and the
+                // sanitizer keeps its text. A protected part can also hold text of a match before,
+                // between or after its comments. KEPT_TEXT finds that text, and it goes back encoded,
+                // as each match there. Otherwise the sanitizer reads the markup of that text as markup.
+                //
+                // The sanitizer writes the end of each comment as "-->", also an end "--!>". It
+                // removes the empty comment "<!---->". It reads no empty comment in "<!-->" or
+                // "<!--->": it writes that text encoded, or as one comment up to the end of a later
+                // comment.
+                //
                 // With media_filter_html false, the markup is the content as it was written. There
                 // the comment in an attribute value has no "&lt;" and "&gt;", so the match goes back
                 // as it was written, as in text.
+                //
                 // Limit: with media_filter_html true, the sanitizer also writes each style attribute
                 // of that markup again, when it gets the content and at each read. A match that is a
                 // whole declaration then comes back as the escaped comment. A match in a color value
@@ -1565,10 +1567,11 @@ jQuery(function(){
                     var filter_on = editor.getParam("media_filter_html", true);
                     var in_text = function(comment, part){
                         if(later) return "<!--" + guard + part + "-->";
-                        var text = unescape(part);
-                        if(!filter_on) return text;
-                        var start = part.indexOf(KEPT_COMMENT) === -1 ? text.length : comment_at_end(text);
-                        return encoded(text.slice(0, start)) + text.slice(start);
+                        if(!filter_on) return unescape(part);
+                        if(part.indexOf(KEPT_COMMENT) === -1) return encoded(unescape(part));
+                        return part.split(KEPT_TEXT).map(function(codes, i){
+                            return i % 2 ? encoded(unescape(codes)) : unescape(codes);
+                        }).join("");
                     };
                     for(var i = 0; i < nodes.length; i++){
                         attributes_put_back(nodes[i]);
@@ -1897,6 +1900,13 @@ jQuery(function(){
                     return code.length > 2 ? "%u" + ("000" + code).slice(-4) : "%" + ("0" + code).slice(-2);
                 });
             };
+            // The text of a match outside the comments of a protected part gets "%u" and four hex
+            // digits for each character. KEPT_TEXT of protected_parts_kept finds that text.
+            var outside = function(text){
+                return text.replace(/[\s\S]/g, function(character){
+                    return "%u" + ("000" + character.charCodeAt(0).toString(16).toUpperCase()).slice(-4);
+                });
+            };
             // A browser reads a CR, or a CR and a LF, as one LF. It reads a NUL in a comment as the
             // replacement character (U+FFFD).
             var as_read = function(text){ return text.replace(/\r\n?/g, "\n").replace(/\0/g, String.fromCharCode(0xFFFD)); };
@@ -2008,8 +2018,14 @@ jQuery(function(){
                 // The copy cannot show a comment that the match closes, or an empty comment. There the
                 // text with the comment gets one marker, and that marker is a protected part. whole
                 // lists those markers.
-                var heads = Object.create(null), whole = [];
-                var as_whole = function(text){ return whole[whole.push(markers.marker_for(parts, text)) - 1]; };
+                var heads = Object.create(null), whole = [], inner = Object.create(null);
+                // from and to give the comment in the text. Without to, the comment ends the text.
+                var as_whole = function(text, from, to){
+                    var marker = markers.marker_for(parts, text);
+                    whole.push(marker);
+                    inner[marker] = [from, to === undefined ? text.length : to];
+                    return marker;
+                };
                 // Two matches can share a "<!--": the first match ends with its first characters, and
                 // the match after it starts with the rest. The first match then writes the whole "<!--".
                 // taken gives the number of characters that it took from the match after it.
@@ -2055,7 +2071,10 @@ jQuery(function(){
                         var rest = comment_start_rest(part, ahead), shown;
                         var start = open_comment(function(){ return before() + left; }, text + rest, marker);
                         if(start === -1){
-                            if(joined) return [as_whole(text), after];
+                            if(joined){
+                                var closed = COMMENT_END.exec(text.slice(4));
+                                return [as_whole(text, 0, closed ? 4 + closed.index + closed[0].length : text.length), after];
+                            }
                             shown = comment_end_start(part, ahead);
                             return [left + (shown ? markers.marker_for(parts, part.slice(0, part.length - shown.length)) : marker) + shown, after];
                         }
@@ -2067,7 +2086,7 @@ jQuery(function(){
                         var end = in_comment.length < 2 && /^-?>/.exec(in_comment + next);
                         if(end){
                             used += end[0].length - in_comment.length;
-                            return [left + as_whole(text + after.slice(0, used)), after.slice(used)];
+                            return [left + as_whole(text + after.slice(0, used), start), after.slice(used)];
                         }
                         // A later match can hold that end. The marker of the tail hides it from DOMParser,
                         // so such a match stays one marker.
@@ -2090,6 +2109,7 @@ jQuery(function(){
                     var comment = comment_in(copy, text), data = as_read(as_written(text));
                     if(!comment) return;
                     comment.rest = "";
+                    comment.comments = [[comment.start, comment.end]];
                     // A browser drops a "-", a "--" or a "--!" at the end of a comment that nothing
                     // closes. A match can hold those characters, so the copy gives the text of that
                     // comment as it was written. The protected part gets the rest of the end: the
@@ -2111,7 +2131,7 @@ jQuery(function(){
                 });
                 tinymce.each(whole, function(marker){
                     var at = copy.indexOf(marker);
-                    found.push({start: at, end: at + marker.length, rest: ""});
+                    found.push({start: at, end: at + marker.length, rest: "", comments: [[at, at + marker.length, inner[marker]]]});
                 });
                 // The start in "before" of the comment with the text "text" that ends at the end of
                 // "before", or -1. With written, "before" is content as it was written, else a part of
@@ -2135,7 +2155,7 @@ jQuery(function(){
                     var start = started(copy.slice(0, to), end.text);
                     if(start !== -1){
                         var head = heads[markers.at_start(copy.slice(start + 4))];
-                        found.push({start: head ? start - head.length : start, end: stop, rest: ""});
+                        found.push({start: head ? start - head.length : start, end: stop, rest: "", comments: [[start, at]]});
                     } else if(started(markers.as_written(copy.slice(0, to), parts), end.text, true) !== -1){
                         tinymce.each(found, function(part){
                             if(part.start >= at && part.start < stop) part.start = to;
@@ -2151,15 +2171,31 @@ jQuery(function(){
                     var last = kept[kept.length - 1];
                     if(!last || comment.start >= last.end){
                         kept.push(comment);
-                    } else if(comment.end > last.end){
+                        return;
+                    }
+                    last.comments = last.comments.concat(comment.comments);
+                    if(comment.end > last.end){
                         last.end = comment.end;
                         last.rest = comment.rest;
                     }
                 });
-                tinymce.each(kept, function(comment){
-                    var written = as_written(copy.slice(comment.start, comment.end)) + comment.rest;
-                    content += copy.slice(at, comment.start) + "<!--mce:protected " + encoded(written) + "-->";
-                    at = comment.end;
+                // A protected part writes the characters of its comments with encoded, and the text
+                // of a match outside them with outside. comments gives the start and the end of each
+                // comment in the copy. For a marker of whole, it also gives the comment in the text
+                // of that marker.
+                tinymce.each(kept, function(part){
+                    var written = "", from = part.start;
+                    part.comments.sort(function(a, b){ return a[0] - b[0] || a[1] - b[1]; });
+                    tinymce.each(part.comments, function(comment){
+                        if(comment[1] <= from) return;
+                        var start = Math.max(comment[0], from), text = as_written(copy.slice(start, comment[1])), within = comment[2];
+                        written += outside(as_written(copy.slice(from, start)));
+                        written += within ? outside(text.slice(0, within[0])) + encoded(text.slice(within[0], within[1])) + outside(text.slice(within[1])) : encoded(text);
+                        from = comment[1];
+                    });
+                    written += outside(as_written(copy.slice(from, part.end))) + encoded(part.rest);
+                    content += copy.slice(at, part.start) + "<!--mce:protected " + written + "-->";
+                    at = part.end;
                 });
                 e.content = as_written(content + copy.slice(at));
             });
