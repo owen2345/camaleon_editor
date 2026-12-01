@@ -2047,7 +2047,7 @@ jQuery(function(){
         // A browser can end a comment in a match, for example at a "-->". Thus the listener keeps a
         // comment only when DOMParser also reads that comment in the content. A comment can also start
         // at a "<!--" in a match, or at a "<!--" that a match holds only a part of. A match can also
-        // hold only a part of the end of a comment. Then the protected part holds that match.
+        // hold the end of a comment, or only a part of it. Then the protected part holds that match.
         //
         // DOMParser runs no script and loads nothing. It reads the content of a noscript element as
         // markup, but a page and the editor read it as raw text. There the filter also gives back the
@@ -2093,6 +2093,7 @@ jQuery(function(){
             // the hidden markers last, and thus joins a cut hidden marker again.
             var markers = match_markers("protectedcomment", true), hidden = match_markers("protectedcommenthidden");
             var sentinels = match_markers("protectedcommenttagend");
+            var either = new RegExp(markers.found.source + "|" + hidden.found.source);
             // The start and the end in the copy of the comment with the text "text", or null. The first
             // marker of the text is in the copy only one time. Before that marker, the text is the copy
             // after a "<!--". A text that no "<!--" starts, for example of "<!x>", gives null. After
@@ -2152,6 +2153,8 @@ jQuery(function(){
             };
             // The "!" and "-" characters at the end of the part, or "". Those characters count only
             // when the text after the part goes on to a ">", as in the end of a comment.
+            // The part can hold the end of a comment that is open before it.
+            var COMMENT_END_IN_PART = /^-?!?>|--!?>/;
             var comment_end_start = function(part, after){
                 return /^[!-]*>/.test(after) ? /[!-]*$/.exec(part)[0] : "";
             };
@@ -2202,9 +2205,12 @@ jQuery(function(){
                 //
                 // A match can also hold only a part of the end of a comment, "-->" or "--!>". When the
                 // match ends with the first characters of that end, the copy writes those characters
-                // after the marker, and DOMParser reads the end. When the match starts with the last
-                // characters of that end, the copy writes them before the marker. The protected part
-                // of that comment then goes on to the end of the match. ends lists those matches.
+                // after the marker, and DOMParser reads the end.
+                //
+                // A comment can also end in a match: the match holds the end, or starts with its last
+                // characters. The copy then writes the match up to that end before the marker. The
+                // protected part of that comment then goes on to the end of the match. ends lists
+                // those matches.
                 var taken = Object.create(null), ends = [];
                 copy = copy.replace(marker_and_edges, function(found, first, letters, after, at){
                     first = first || "";
@@ -2221,17 +2227,28 @@ jQuery(function(){
                     var follower_text = follower ? markers.as_written(follower, parts) : "", ahead = after + follower_text;
                     var joined = first !== "" && first + part.slice(0, 4 - first.length) === "<!--" &&
                         browser_comments(before() + "<!--" + marker).indexOf(marker) !== -1;
-                    // The end of a comment that the part holds the last characters of. A browser leaves
-                    // a comment with text open before the part, and ends it at the ">" of closing. A
-                    // comment with no text ends at a ">" or a "->" that the match holds whole.
-                    var closing = joined ? null : /^-?!?>/.exec(part), open = closing && open_text(before() + first, marker);
-                    if(open && browser_comments(before() + first + closing[0] + marker).join("").indexOf(marker) !== -1) open = null;
+                    // The end in the part of a comment that a browser leaves open before the part.
+                    // closing is the part up to that end. The end is a "-->" or a "--!>" in the
+                    // part, or its last characters at the start of the part. A comment with no text
+                    // also ends at a ">" or a "->" at the start of the part. The first place after
+                    // which DOMParser reads the marker outside a comment is the end.
+                    var open = joined || !COMMENT_END_IN_PART.test(part) ? null : open_text(before() + first, marker), closing = null;
+                    if(open !== null){
+                        var places = [], at_start = /^-?!?>/.exec(part), later = /--!?>/g, place;
+                        if(at_start) places.push(at_start[0].length);
+                        while((place = later.exec(part))) places.push(place.index + place[0].length);
+                        places.sort(function(a, b){ return a - b; });
+                        for(var p = 0; p < places.length && closing === null; p++){
+                            var up_to = part.slice(0, places[p]);
+                            if(browser_comments(before() + first + up_to + marker).join("").indexOf(marker) === -1) closing = up_to;
+                        }
+                    }
                     var out = "";
-                    if(open){
-                        out = first + closing[0];
+                    if(closing !== null){
+                        out = first + closing;
                         skipped += out;
                         first = "";
-                        part = part.slice(closing[0].length);
+                        part = part.slice(closing.length);
                         marker = markers.marker_for(parts, part);
                     }
                     // The text that takes the place of the part, and the text after it.
@@ -2267,11 +2284,11 @@ jQuery(function(){
                         if(from_follower) taken[follower] = from_follower;
                         return [left + head + "<!--" + tail + shown, next];
                     })();
-                    if(open) ends.push({marker: markers.at_start(written[0]), text: open, length: closing[0].length, own: written[0].length});
+                    if(closing !== null) ends.push({marker: markers.at_start(written[0]), text: open, length: closing.length, own: written[0].length});
                     return out + written[0] + written[1];
                 });
                 var texts = browser_comments(copy).filter(function(text){ return text.search(markers.found) !== -1; });
-                if(!texts.length && !whole.length && !ends.length) return;
+                if(!texts.length && !whole.length && !ends.length && !/<!---?>/.test(copy)) return;
                 // The number of comments of each text in the content.
                 var in_content = Object.create(null), found = [];
                 tinymce.each(browser_comments(e.content), function(text){ in_content[text] = (in_content[text] || 0) + 1; });
@@ -2349,6 +2366,35 @@ jQuery(function(){
                         last.rest = comment.rest;
                     }
                 });
+                // A browser ends "<!-->" and "<!--->" at once. The parser of the editor reads a
+                // comment from there to the next "-->". The comment of a match or of a protected
+                // part can give that "-->". Thus such an empty comment is a protected part when a
+                // marker or a protected part follows it before the next end of a comment. It counts
+                // only where a browser starts a comment.
+                //
+                // The search reads a copy where a filler hides each protected part: its first
+                // character shows the start of a part. It goes from the last empty comment to the
+                // first, because an empty comment that becomes a part counts for the one before it.
+                var hidden_parts = "", from = 0, PART = String.fromCharCode(1), FILLER = String.fromCharCode(2);
+                tinymce.each(kept, function(part){
+                    hidden_parts += copy.slice(from, part.start) + PART + new Array(part.end - part.start).join(FILLER);
+                    from = part.end;
+                });
+                hidden_parts += copy.slice(from);
+                var empties = [], follows = new RegExp(PART + "|" + either.source), probe = sentinels.marker_for([], "");
+                hidden_parts.replace(/<!---?>/g, function(empty, start){
+                    empties.push([start, start + empty.length]);
+                    return empty;
+                });
+                for(var last = empties.length - 1; last >= 0; last--){
+                    var empty = empties[last], after_it = hidden_parts.slice(empty[1]);
+                    var next = after_it.search(follows), closed = after_it.search(/--!?>/);
+                    if(next === -1 || (closed !== -1 && closed < next)) continue;
+                    if(open_text(as_written(copy.slice(0, empty[0])) + "<!--", probe) !== "") continue;
+                    kept.push({start: empty[0], end: empty[1], rest: "", comments: [empty]});
+                    hidden_parts = hidden_parts.slice(0, empty[0]) + PART + new Array(empty[1] - empty[0]).join(FILLER) + after_it;
+                }
+                kept.sort(function(a, b){ return a.start - b.start; });
                 // A protected part writes the characters of its comments with encoded, and the text
                 // of a match outside them with outside. comments gives the start and the end of each
                 // comment in the copy. For a marker of whole, it also gives the comment in the text

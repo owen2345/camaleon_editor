@@ -6,6 +6,10 @@
 
 On a page that gives a text editor the `protect` setting, a comment with a match no longer loses the match at a save. A `-->` no longer shows as text after it. A comment that starts in a match comes back with its end. A comment with a match that nothing closes comes back with an end: `-->`, or `--!>` after a `--!`. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
 
+### Fix: a comment that ends in a match comes back as it was written
+
+A browser ends a comment at a `-->` in a match of the `protect` setting, and it ends `<!-->` and `<!--->` at once. Such a comment no longer loses the match at a save. The comment and the whole match come back as they were written. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
 ### Fix: a processing instruction with a match comes back as it was written
 
 With the `protect` setting, a match in a processing instruction no longer comes back as an escaped `<!--mce:protected` comment. An example is `<?x <% y %> ?>`. [#32](https://github.com/owen2345/camaleon_editor/pull/32).

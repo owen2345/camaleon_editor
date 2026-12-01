@@ -416,18 +416,71 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
 
     # A browser ends "<!-->" and "<!--->" at once, and "<? <!-- ?>" at its first ">". The parser of
-    # the editor reads a comment from the "<!--" to the next "-->". In a match, the parser of the
-    # editor does not see a "-->".
+    # the editor reads a comment from the "<!--" to the next "-->".
     [
       '<p>a</p><!--><script>y()</script><p><% x %></p><!-- c --><p>b</p>',
       '<p>a</p><!---><script>y()</script><p><% x %></p><!-- c --><p>b</p>',
-      '<p>a</p><? <!-- ?><script>y()</script><p><% x %></p><!-- c --><p>b</p>',
-      '<p>a</p><!-- <% x --> %><script>y()</script><p>c</p> --><p>b</p>'
+      '<p>a</p><? <!-- ?><script>y()</script><p><% x %></p><!-- c --><p>b</p>'
     ].each do |content|
       it "gives back #{content} with the text and the scripts that the editor shows" do
         editor, browser = as_the_editor_and_a_browser_read(content)
 
         expect(browser).to eq(editor)
+      end
+    end
+
+    # A browser ends a comment at a "-->" in a match. The protected part is that comment and the
+    # rest of the match.
+    it 'gives back a comment that ends at a "-->" in a match, and the match, as they were written' do
+      content = '<p>a</p><!-- n <% x --> y %><p>b</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    # A browser reads the script after that comment as a script, and the editor shows it.
+    it 'gives back a script after a comment that ends in a match as a script' do
+      answer = through_the_text_editor('<p>a</p><!-- <% x --> %><script>y()</script><p>c</p> --><p>b</p>')
+
+      expect(answer.delete("\n")).to eq('<p>a</p><!-- <% x --> %><script>y()</script><p>c</p><p>--&gt;</p><p>b</p>')
+    end
+
+    # The text after the match is text for a browser, and the editor encodes its ">".
+    it 'gives back the text after a comment that ends in a match as text' do
+      answer = through_the_text_editor('<p>a</p><!-- n <% x --> y %><p>z --></p><p>b</p>')
+
+      expect(answer.delete("\n")).to eq('<p>a</p><!-- n <% x --> y %><p>z --&gt;</p><p>b</p>')
+    end
+
+    it 'gives back a comment with a match that ends at a "--!>" in a later match as it was written' do
+      content = '<p>a</p><!-- <% m %> n <% x --!> y %><p>b</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    # A browser ends "<!-->" and "<!--->" at once. The parser of the editor reads a comment from
+    # there to the end of the comment of the match. Thus the empty comment is a protected part.
+    ['<!-->', '<!--->'].each do |empty|
+      it "gives back a \"#{empty}\" before a match as it was written" do
+        content = "<p>a #{empty}<% x %> b</p><p>c #{empty} d <% y %></p>"
+
+        expect(through_the_text_editor(content).delete("\n")).to eq(content)
+      end
+    end
+
+    # The protected part of the second empty comment also ends a comment for the parser of the editor.
+    it 'gives back two empty comments before a match as they were written' do
+      content = '<p>a <!--><strong>b</strong><!---> c <% x %></p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    # The match holds the ">" or the "->" that ends the empty comment.
+    ['>', '->'].each do |piece|
+      it "gives back an empty comment that ends at the \"#{piece}\" at the start of a match as it was written" do
+        set_up_text_editors(%w[pieces], "cama_get_tinymce_settings({selector: selector, protect: [/#{piece}@@\\w+/g]})")
+        content = "<p>a <!--#{piece}@@a b</p><p>c</p>"
+
+        expect(through_the_text_editor(content, id: 'pieces').delete("\n")).to eq(content)
       end
     end
 

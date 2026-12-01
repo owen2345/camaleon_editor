@@ -104,6 +104,10 @@ page that loads the grid editor, a match also comes back in these places:
   characters of a `<!--` or of a `-->`, and two matches can share it. Such a comment comes back with
   each whole match. A comment that nothing closes ends at the end of the content, as a browser reads
   it. It comes back with an end: `-->`, or `--!>` after a `--!`.
+- In a comment that ends in the match, as it was written, with the comment. A browser ends a comment
+  at a `-->` in a match, and it ends `<!-->` and `<!--->` at once. The text after such a comment is
+  text, as a browser reads it. An empty comment `<!-->` or `<!--->` before a match also comes back
+  as it was written.
 - In a processing instruction, as it was written, with the whole processing instruction. The editor
   reads a processing instruction from `<?` and a name to the next `?>` or `/>`.
 - At the start or the end of a tag. A match can start with the end of a tag, `>` or `/>`. It can
@@ -116,9 +120,6 @@ written, with that match.
 
 Limits:
 
-- A browser ends `<!-->` and `<!--->` at once, and it ends a comment at a `-->` in a match. Where a
-  browser and the editor find different ends of a comment, the first match can end the comment, and
-  come back escaped.
 - A match can hold more of a tag than its start or its end, for example a part of its name. The
   editor then shows the rest of the tag as text.
 - A match can hold the `?>` that ends a processing instruction, or only its `?`. The processing
