@@ -2562,10 +2562,11 @@ jQuery(function(){
                 // comment in the copy. For a marker of whole, it also gives the comment in the text
                 // of that marker.
                 //
-                // At an undo, the text of a match in a protected part can hold a hidden comment. The
-                // part writes that comment as its match, as matches_protected_once does. Otherwise
-                // the read gives back the comment, and the match is lost. A hidden comment in the
-                // text of a comment of the content stays as it was written.
+                // At an undo, the part of a marker can hold a hidden comment. The protected part writes
+                // that comment as its match, as matches_protected_once does. Otherwise the read gives
+                // back the comment, and the match is lost. A hidden comment in the copy itself stays
+                // as it was written. The copy holds the text of each comment of the content. It also
+                // holds the text of a match up to the end of a comment that ends in that match.
                 var matched = hidden_matches(editor, hidden, hidden_copy, e.format === "raw");
                 var match_written = function(text){ return hidden.as_written(text, protect_comments, matched); };
                 var part_written = function(text){ return hidden.as_written(markers.as_written(text, parts, match_written), protect_comments); };
