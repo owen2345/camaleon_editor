@@ -104,6 +104,8 @@ page that loads the grid editor, a match also comes back in these places:
   characters of a `<!--` or of a `-->`, and two matches can share it. Such a comment comes back with
   each whole match. A comment that nothing closes ends at the end of the content, as a browser reads
   it. It comes back with an end: `-->`, or `--!>` after a `--!`.
+- In a processing instruction, as it was written, with the whole processing instruction. The editor
+  reads a processing instruction from `<?` and a name to the next `?>` or `/>`.
 
 A match also comes back after an undo. With more than one pattern, a pattern does not match in a
 match of an earlier pattern. A match that holds a match of an earlier pattern comes back as it was
@@ -114,6 +116,9 @@ Limits:
 - A browser ends `<!-->` and `<!--->` at once, and it ends a comment at a `-->` in a match. Where a
   browser and the editor find different ends of a comment, the first match can end the comment, and
   come back escaped.
+- A match can hold the `?>` that ends a processing instruction, or only its `?`. The processing
+  instruction then ends at the next `?>` or `/>` of the content. The editor shows no content before
+  that end, and gives it back as it was written.
 - The grid editor writes the matches in place of TinyMCE, and gives the editor an empty `protect`
   list. The fullpage plugin of TinyMCE then writes no match as a comment before it splits the page
   into its head and its body. A match in the head comes back as it was written, but an uppercase

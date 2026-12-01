@@ -1014,6 +1014,49 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
   end
 
+  # The editor reads the text from "<?" and a name to the next "?>" or "/>" as a processing
+  # instruction, and writes that text encoded. A comment of the protect setting there comes back
+  # escaped. Thus a processing instruction with a match is one protected part.
+  context 'with a part in a processing instruction' do
+    it 'gives back a processing instruction with a match as it was written' do
+      content = '<p>a <?x b <% y %> c?> d</p>'
+
+      expect(through_the_text_editor(content)).to eq(content)
+    end
+
+    it 'gives back a processing instruction with two matches as it was written' do
+      content = '<p>a <?x <% y %> b <% z %>?> d</p><p><% w %></p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    # A browser ends the processing instruction at its first ">", and reads the comment after it.
+    # The editor reads that comment as text of the processing instruction.
+    it 'gives back a processing instruction with a comment that holds a match as it was written' do
+      content = '<p>a <?x b > <!-- <% y %> --> c?> d</p>'
+
+      expect(through_the_text_editor(content)).to eq(content)
+    end
+
+    it 'gives back a processing instruction with a match after an undo' do
+      content = '<p>a <?x b <% y %> c?> d</p>'
+      answer = page.evaluate_script(<<~JS, content)
+        (function(markup){
+          var editor = tinymce.get('protected');
+          editor.setContent(markup);
+          editor.undoManager.clear();
+          editor.undoManager.add();
+          editor.getBody().appendChild(editor.getDoc().createElement('p')).textContent = 'c';
+          editor.undoManager.add();
+          editor.undoManager.undo();
+          return editor.getContent();
+        })(arguments[0])
+      JS
+
+      expect(answer).to eq(content)
+    end
+  end
+
   # The search finds a string as it is written. It gives only the first match of a string or of a
   # pattern without the "g" flag, as replace() does. A match in a comment that the editor keeps as it
   # was written does not count, also a match that starts that comment. The editor removes the unknown

@@ -1803,6 +1803,9 @@ jQuery(function(){
         // changed the markup around it. Its part then gets the match of that comment, not the comment.
         // Otherwise the read gives back the comment, and the match is lost.
         //
+        // Before the listener writes the comments, instructions_kept writes each processing
+        // instruction with a match as one part.
+        //
         // TinyMCE reads the setting after PostRender and adds its listener. At PostRender, the setting
         // becomes an empty list, and the listener goes where TinyMCE adds its listener. When the
         // editor is removed, the setting gets the patterns back. Core can make a new editor from the
@@ -1840,6 +1843,55 @@ jQuery(function(){
                 }, editor.schema).parse(copy);
                 return found;
             };
+            // The editor reads the text from "<?" and a name to the next "?>" or "/>" as a processing
+            // instruction. It writes that text encoded, also at each read. A comment of the protect
+            // setting there then comes back escaped. For this reason, a processing instruction that
+            // holds a match or a hidden comment becomes one part, with its "<?" and its end.
+            //
+            // The parser of the editor reads the marked copy to find each processing instruction.
+            // There each marker is a comment of the protect setting with the marker as its text,
+            // because the editor gets a comment in that place. A hidden comment in another form is
+            // text there, and stays as it is.
+            //
+            // The parser gives the name and the text, but no position. The first marker of the text
+            // gives the place in the marked copy. The start is a "<?" and the name before that
+            // marker, and the end is a ">" after it. The search takes the first start and end that
+            // give the same name and text.
+            var INSTRUCTION = /^<\?([^\s\/<>]+) ?([\w\W]*?)[?\/]>$/;
+            var either = new RegExp(markers.found.source + "|" + hidden.found.source);
+            var instructions_kept = function(marked, parts, comments){
+                if(marked.indexOf("<?") === -1 || !either.test(marked)) return marked;
+                var as_comments = function(text){
+                    return hidden.as_written(text.replace(markers.found, "<!--mce:protected $&-->"), comments, function(comment, marker){
+                        return comment.indexOf("<!--") === 0 ? "<!--mce:protected " + marker + "-->" : comment;
+                    });
+                };
+                var spans = [];
+                new tinymce.html.SaxParser({
+                    validate: false,
+                    pi: function(name, text){
+                        var marker = either.exec(text || "");
+                        if(!marker) return;
+                        var at = marked.indexOf(marker[0]), longest = name.length + text.length + 5;
+                        for(var start = marked.lastIndexOf("<?" + name, at); start !== -1; start = start > 0 ? marked.lastIndexOf("<?" + name, start - 1) : -1){
+                            for(var end = marked.indexOf(">", at); end !== -1; end = marked.indexOf(">", end + 1)){
+                                var token = as_comments(marked.slice(start, end + 1));
+                                if(token.length > longest) break;
+                                var read = INSTRUCTION.exec(token);
+                                if(!read || read[1] !== name || read[2] !== text) continue;
+                                spans.push([start, end + 1]);
+                                return;
+                            }
+                        }
+                    }
+                }, editor.schema).parse(as_comments(marked));
+                var written = "", last = 0;
+                tinymce.each(spans, function(span){
+                    written += marked.slice(last, span[0]) + markers.marker_for(parts, markers.as_written(marked.slice(span[0], span[1]), parts));
+                    last = span[1];
+                });
+                return written + marked.slice(last);
+            };
             var protect = function(content){
                 var comments = [], parts = [], places = null;
                 var copy = hidden.marked(content, [PROTECTED_COMMENT], comments);
@@ -1856,7 +1908,7 @@ jQuery(function(){
                     return comment.replace(form, function(found, part){ return unescape(part); });
                 };
                 var original = function(text){ return hidden.as_written(markers.as_written(text, parts), comments, matched); };
-                var marked = markers.marked(copy, patterns, parts, [hidden], false, original);
+                var marked = instructions_kept(markers.marked(copy, patterns, parts, [hidden], false, original), parts, comments);
                 return hidden.as_written(markers.as_written(marked, parts, function(part){
                     return "<!--mce:protected " + escape(hidden.as_written(part, comments, matched)) + "-->";
                 }), comments);
