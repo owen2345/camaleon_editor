@@ -1673,8 +1673,9 @@ jQuery(function(){
         }
 
         // A marker takes the place of a match of the protect setting in a copy of the content. It has
-        // only letters: the prefix, the number of the match in letters, and "z". Thus a marker cannot
-        // end a comment or a tag. The prefix has random letters, so that the content cannot spell it.
+        // letters: the prefix, the number of the match in letters, and "z". With as_text, a "0" can
+        // come before them. Thus a marker cannot end a comment or a tag. The prefix has random
+        // letters, so that the content cannot spell it.
         //
         // A browser reads a "<" and a letter as the start of a tag. It reads a "<" before a part that
         // starts with no letter as text. Thus with as_text, the marker of such a part starts with "0".
