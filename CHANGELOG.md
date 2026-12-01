@@ -10,6 +10,10 @@ On a page that gives a text editor the `protect` setting, a comment with a match
 
 With the `protect` setting, a match in a processing instruction no longer comes back as an escaped `<!--mce:protected` comment. An example is `<?x <% y %> ?>`. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
 
+### Fix: a match at the start or the end of a tag no longer breaks the tag
+
+A match of a `protect` pattern can start with the end of a tag, `>` or `/>`. It can also end with the start of a tag, `<` or `</`. The editor showed the rest of such a tag as text. Now the tag stays a tag. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
 ### Fix: the protect setting writes each match one time
 
 An undo no longer breaks a match. With more than one `protect` pattern, a pattern no longer matches in a match of an earlier pattern. [#32](https://github.com/owen2345/camaleon_editor/pull/32).

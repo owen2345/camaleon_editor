@@ -106,6 +106,9 @@ page that loads the grid editor, a match also comes back in these places:
   it. It comes back with an end: `-->`, or `--!>` after a `--!`.
 - In a processing instruction, as it was written, with the whole processing instruction. The editor
   reads a processing instruction from `<?` and a name to the next `?>` or `/>`.
+- At the start or the end of a tag. A match can start with the end of a tag, `>` or `/>`. It can
+  also end with the start of a tag, `<` or `</`. Those characters stay in the content, and the tag
+  stays a tag. The rest of the match comes back as it was written.
 
 A match also comes back after an undo. With more than one pattern, a pattern does not match in a
 match of an earlier pattern. A match that holds a match of an earlier pattern comes back as it was
@@ -116,6 +119,8 @@ Limits:
 - A browser ends `<!-->` and `<!--->` at once, and it ends a comment at a `-->` in a match. Where a
   browser and the editor find different ends of a comment, the first match can end the comment, and
   come back escaped.
+- A match can hold more of a tag than its start or its end, for example a part of its name. The
+  editor then shows the rest of the tag as text.
 - A match can hold the `?>` that ends a processing instruction, or only its `?`. The processing
   instruction then ends at the next `?>` or `/>` of the content. The editor shows no content before
   that end, and gives it back as it was written.

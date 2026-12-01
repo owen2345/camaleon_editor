@@ -1014,6 +1014,101 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
   end
 
+  # A comment in the place of the "<" or the ">" of a tag breaks the tag. A match can start with the
+  # end of a tag, ">" or "/>", or end with the start of a tag, "<" or "</". Those characters stay in
+  # the content, and only the rest of the match is a protected part.
+  context 'with a match that holds the start or the end of a tag' do
+    before do
+      set_up_text_editors(%w[tag], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/\\/?>\\[\\w+\\]/g, /@@\\w+<\\/?/g]})
+      JS
+    end
+
+    # The elements that the editor shows for the markup, and the content that it gives back.
+    def elements_and_content(markup, selector)
+      page.evaluate_script(<<~JS, markup, selector)
+        (function(markup, selector){
+          var editor = tinymce.get('tag');
+          editor.setContent(markup);
+          return [editor.getBody().querySelectorAll(selector).length, editor.getContent().replace(/\\n/g, '')];
+        })(arguments[0], arguments[1])
+      JS
+    end
+
+    it 'gives back a match that starts with the ">" of a start tag as it was written' do
+      content = '<p>a</p><p>[y] b</p>'
+
+      expect(elements_and_content(content, 'p')).to eq([2, content])
+    end
+
+    it 'gives back a match that starts with the ">" of an end tag as it was written' do
+      content = '<p><em>a</em>[y] b</p>'
+
+      expect(elements_and_content(content, 'em')).to eq([1, content])
+    end
+
+    it 'gives back a match that starts with the "/>" of a tag as it was written' do
+      content = '<p>a<br />[y] b</p>'
+
+      expect(elements_and_content(content, 'br:not([data-mce-bogus])')).to eq([1, content])
+    end
+
+    it 'gives back a match that ends with the "<" of a start tag as it was written' do
+      content = '<p>@@a<em>b</em> c</p>'
+
+      expect(elements_and_content(content, 'em')).to eq([1, content])
+    end
+
+    it 'gives back a match that ends with the "</" of an end tag as it was written' do
+      content = '<p><em>b @@a</em> c</p>'
+
+      expect(elements_and_content(content, 'em')).to eq([1, content])
+    end
+
+    it 'gives back a match that ends with the "</" of the end tag of a script as it was written' do
+      content = '<script>var a = "@@a</script><p>b</p>'
+
+      expect(elements_and_content(content, 'p')).to eq([1, content])
+    end
+
+    # The text of a match is the whole match where its ">" or its "<" is text of the content.
+    it 'gives back a match that starts with a ">" of the text, or ends with a "<" of the text, as it was written' do
+      content = '<p>a >[y] b @@c< d</p>'
+
+      expect(elements_and_content(content, 'p')).to eq([1, content])
+    end
+
+    # The comment of the second match is in the tag, outside a quoted value, and its ">" ends the tag.
+    # Thus the first match keeps its "<", and the editor shows no element.
+    it 'gives back a match that ends with a "<" before a name as it was written when a later match breaks that tag' do
+      expect(elements_and_content('<p>@@a<em @@b< >c</p>', 'em')).to eq([0, '<p>@@a<em @@b< &gt;c</p>'])
+    end
+
+    it 'gives back a comment with a match after a match that starts with the ">" of a tag as it was written' do
+      content = '<p>a</p><p>[y] <!-- n @@b< --> c</p>'
+
+      expect(elements_and_content(content, 'p')).to eq([2, content])
+    end
+
+    it 'gives back a match that starts with the ">" of a tag after an undo' do
+      content = '<p>a</p><p>[y] b</p>'
+      answer = page.evaluate_script(<<~JS, content)
+        (function(markup){
+          var editor = tinymce.get('tag');
+          editor.setContent(markup);
+          editor.undoManager.clear();
+          editor.undoManager.add();
+          editor.getBody().appendChild(editor.getDoc().createElement('p')).textContent = 'c';
+          editor.undoManager.add();
+          editor.undoManager.undo();
+          return editor.getContent().replace(/\\n/g, '');
+        })(arguments[0])
+      JS
+
+      expect(answer).to eq(content)
+    end
+  end
+
   # The editor reads the text from "<?" and a name to the next "?>" or "/>" as a processing
   # instruction, and writes that text encoded. A comment of the protect setting there comes back
   # escaped. Thus a processing instruction with a match is one protected part.
