@@ -87,6 +87,29 @@ RSpec.describe 'a processing instruction at the root of a text editor', :js do
     JS
   end
 
+  # The content that the text editor of the post returns after it gets the markup, a key that changes
+  # nothing, and a raw write of "raw" that is no undo. At the key, the editor compares the first undo
+  # level with the document. The write comes in a second script, which is a later task of the page.
+  def after_a_raw_write_that_is_no_undo(markup, raw)
+    page.execute_script(<<~JS, markup)
+      (function(markup){
+        var editor = #{POST_TEXT_EDITOR};
+        editor.setContent(markup);
+        editor.undoManager.clear();
+        editor.undoManager.add();
+        editor.fire('keydown', {keyCode: 27});
+        editor.fire('keyup', {keyCode: 27});
+      })(arguments[0])
+    JS
+    page.evaluate_script(<<~JS, raw)
+      (function(raw){
+        var editor = #{POST_TEXT_EDITOR};
+        editor.setContent(raw, {format: 'raw'});
+        return editor.getContent();
+      })(arguments[0])
+    JS
+  end
+
   # The content that the text editor of the post returns after it gets the markup, and gets its own
   # read of that markup again.
   def after_a_second_save(markup)
@@ -153,6 +176,12 @@ RSpec.describe 'a processing instruction at the root of a text editor', :js do
     answer = at_two_undo_levels_with_the_same_content('<p>a</p><?x d?>', '<p>a</p>')
 
     expect(answer.map { |content| content.delete("\n") }).to eq(['<p>a</p>', '<p>a</p><?x d?>'])
+  end
+
+  # The editor reads the content of a level when it writes the level back, and when it compares two
+  # levels. Only the write of the level gets the nodes of that level.
+  it 'gives no processing instruction to a raw write that is no undo' do
+    expect(after_a_raw_write_that_is_no_undo('<p>a</p><?x d?>', '<p>a</p>').delete("\n")).to eq('<p>a</p>')
   end
 
   # At the first key, TinyMCE compares the first undo level with a level that it makes from the

@@ -2749,9 +2749,9 @@ jQuery(function(){
         //
         // Two levels can have the same content, and only one of them a processing instruction.
         // Thus the listener does not search the levels for the content of a write. Each level tells
-        // the listener when the editor reads its content. The editor reads the content of a level
-        // right before it writes that content. Thus the level of the last read is the level of the
-        // write.
+        // the listener when the editor reads its content. The editor reads that content right
+        // before it writes the level back, and also when it compares two levels. Only the write
+        // follows its read in the same task, so the listener keeps the level only for that task.
         //
         // The editor writes a line break after each processing instruction. At the next read, its
         // parser keeps that line break as a space when no block comes after it, for example before
@@ -2780,6 +2780,7 @@ jQuery(function(){
                     enumerable: true,
                     get: function(){
                         read = level;
+                        Promise.resolve().then(function(){ if(read === level) read = null; });
                         return content;
                     },
                     set: function(value){ content = value; }
