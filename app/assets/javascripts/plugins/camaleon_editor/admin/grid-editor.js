@@ -2142,8 +2142,9 @@ jQuery(function(){
         // A browser can end a comment in a match, for example at a "-->". Thus the listener keeps a
         // comment only when DOMParser also reads that comment in the content. A comment can also start
         // at a "<!--" in a match, or at a "<!--" that a match holds only a part of. That comment
-        // counts only when the content after the match ends it before the next "<". A match can also
-        // hold the end of a comment, or only a part of it. Then the protected part holds that match.
+        // counts only when the content after the match ends it before the next "<". A "<!--" that
+        // starts with the "<!" of the content needs no such end. A match can also hold the end of a
+        // comment, or only a part of it, and the protected part then holds that match.
         //
         // DOMParser runs no script and loads nothing. It reads the content of a noscript element as
         // markup, but a page and the editor read it as raw text. There the filter also gives back the
@@ -2402,9 +2403,9 @@ jQuery(function(){
                         var later = copy.slice(at + found.length), content_after = in_comment + next + markers.as_written(later, parts).slice(from_follower);
                         if(in_comment.length < 2 && /^-?>/.test(content_after)) return [first + marker, after];
                         // The first end of the comment must be in the content after the match, with no
-                        // character in a match. No "<" of the content can come before that end: a kept
-                        // comment hides a tag that starts there from the editor, and the save then loses
-                        // or adds a closing tag. Without such an end, the match is code, and stays one marker.
+                        // character in a match. No "<" of the content can come before that end. A kept
+                        // comment hides each tag in it from the editor, and the save then loses or adds
+                        // a closing tag. Without such an end, the match is code, and stays one marker.
                         //
                         // A "<!--" can start with the "<!" of the content, and end with the first
                         // characters of the match. That comment starts in the content, so it needs no
