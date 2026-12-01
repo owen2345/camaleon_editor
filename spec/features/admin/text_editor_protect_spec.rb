@@ -1200,6 +1200,12 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         expect(elements_and_content_with('[/m>\[\w+\]/g]', content, 'em')).to eq([1, content])
       end
 
+      it 'gives back a match that starts with the last characters of the name of an end tag as it was written' do
+        content = '<p>a <em>b</em>[y] c</p>'
+
+        expect(elements_and_content_with('[/m>\[\w+\]/g]', content, 'em')).to eq([1, content])
+      end
+
       it 'gives back a match that starts in an attribute value and holds the ">" of the tag as it was written' do
         content = '<p class="x">[y] b</p>'
 

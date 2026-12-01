@@ -1929,10 +1929,10 @@ jQuery(function(){
                 }
             };
             settled();
-            // The end in the part of a tag that starts before the part, or 0. The parser reads the
-            // copy with the part as text. One sentinel goes before the part, and one after each ">"
-            // of the part. The tag counts when its callback gives the first sentinel in the name or
-            // in an attribute. The text after it must also start with a sentinel of a ">".
+            // The end in the part of a start tag that starts before the part, or 0. The parser reads
+            // the copy with the part as text. One sentinel goes before the part, and one after each
+            // ">" of the part. The tag counts when its callback gives the first sentinel in the name
+            // or in an attribute. The text after it must also start with a sentinel of a ">".
             var tag_end_in = function(place){
                 var list = [], start = sentinels.marker_for(list, ""), lengths = Object.create(null), length = 0, holds = false;
                 var until = place.part.length - place.tail.length - place.close.length;
@@ -1949,7 +1949,7 @@ jQuery(function(){
                         holds = has(name);
                         for(var a = 0; a < attributes.length; a++) holds = holds || has(attributes[a].name) || has(attributes[a].value);
                     },
-                    end: function(name){ holds = has(name); },
+                    end: other,
                     comment: other,
                     cdata: other,
                     doctype: other,
@@ -1966,11 +1966,18 @@ jQuery(function(){
                 })));
                 return length;
             };
+            // The parser reads an end tag only as "</", a name and ">". It gives the name of the open
+            // element to the callback, and no callback for a name that no open element has. Thus
+            // tag_end_in finds no end tag. The text before the part and the part give that tag, and
+            // settled then tests that a tag ends there.
             var more = false;
             tinymce.each(inner, function(place){
-                var named = /<\/?(?:[A-Za-z][A-Za-z0-9\-_:.]*)?$/.test(copy.slice(0, copy.indexOf(place.marker)));
-                var length = place.lead || !(in_tag[place.marker] || named) ? 0 : tag_end_in(place);
-                if(!length) return;
+                var named = /<\/?(?:[A-Za-z][A-Za-z0-9\-_:.]*)?$/.exec(copy.slice(0, copy.indexOf(place.marker)));
+                var end_tag = named && /^<\/[A-Za-z][A-Za-z0-9\-_:.]*>/.exec(named[0] + place.part), length = 0;
+                if(place.lead) return;
+                if(end_tag) length = end_tag[0].length - named[0].length;
+                else if(in_tag[place.marker] || named) length = tag_end_in(place);
+                if(!length || length > place.part.length - place.tail.length - place.close.length) return;
                 place.lead = place.part.slice(0, length);
                 if(places.indexOf(place) === -1) places.push(place);
                 more = true;
