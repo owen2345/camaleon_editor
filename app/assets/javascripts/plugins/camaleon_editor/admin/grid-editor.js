@@ -2141,8 +2141,9 @@ jQuery(function(){
         //
         // A browser can end a comment in a match, for example at a "-->". Thus the listener keeps a
         // comment only when DOMParser also reads that comment in the content. A comment can also start
-        // at a "<!--" in a match, or at a "<!--" that a match holds only a part of. A match can also
-        // hold the end of a comment, or only a part of it. Then the protected part holds that match.
+        // at a "<!--" in a match, or at a "<!--" that a match holds only a part of. That comment
+        // counts only when the content after the match ends it. A match can also hold the end of a
+        // comment, or only a part of it. Then the protected part holds that match.
         //
         // DOMParser runs no script and loads nothing. It reads the content of a noscript element as
         // markup, but a page and the editor read it as raw text. There the filter also gives back the
@@ -2311,17 +2312,31 @@ jQuery(function(){
                 // protected part of that comment then goes on to the end of the match. ends lists
                 // those matches.
                 var taken = Object.create(null), ends = [];
+                // A "<!--" in a match starts a comment only when the content after the match ends
+                // that comment. A match must hold no character of that end, and no "<!--" of the
+                // content can come before it. Otherwise the match is code for the editor, and the
+                // listener reads no comment there. code gives the place
+                // of that "<!--" in the part of a marker. as_code writes such a part with a space in
+                // the place of the "<", so that DOMParser starts no comment there. masked hides a
+                // part, so that only the characters of the content show.
+                var code = Object.create(null), has_code = false;
+                var as_code = function(part, marker){
+                    return code[marker] === undefined ? part : part.slice(0, code[marker]) + " " + part.slice(code[marker] + 1);
+                };
+                var masked = function(part){ return part.replace(/[\s\S]/g, String.fromCharCode(1)); };
                 // The copy before a place, with each match as it was written. The places come in
                 // their order, so each call writes only the copy after the place of the call before.
                 var written_to = 0, written_copy = "";
                 var copy_before = function(at){
-                    written_copy += markers.as_written(copy.slice(written_to, at), parts);
+                    written_copy += markers.as_written(copy.slice(written_to, at), parts, as_code);
                     written_to = at;
                     return written_copy;
                 };
                 copy = copy.replace(marker_and_edges, function(found, first, letters, after, at){
                     first = first || "";
                     var marker = found.slice(first.length, found.length - after.length), part = markers.as_written(marker, parts);
+                    // The marker of the copy and the length of its part. The steps below can cut the part.
+                    var own = marker, own_length = part.length;
                     // The text of the content between the copy before the match and the part.
                     var skipped = part.slice(0, taken[marker] || 0);
                     if(skipped){
@@ -2384,7 +2399,20 @@ jQuery(function(){
                         }
                         // A later match can hold that end. The marker of the tail hides it from DOMParser,
                         // so such a match stays one marker.
-                        if(in_comment.length < 2 && /^-?>/.test(in_comment + next + markers.as_written(copy.slice(at + found.length), parts).slice(from_follower))) return [first + marker, after];
+                        var later = copy.slice(at + found.length), content_after = in_comment + next + markers.as_written(later, parts).slice(from_follower);
+                        if(in_comment.length < 2 && /^-?>/.test(content_after)) return [first + marker, after];
+                        // The first end of the comment must be in the content after the match, with no
+                        // character in a match. A "<!--" of the content before that end starts a comment
+                        // of its own, which has that end. Otherwise the match is code, and stays one marker.
+                        var plain_after = masked(in_comment) + next + markers.as_written(later, parts, masked).slice(from_follower);
+                        var ended = /--!?>/.exec(content_after);
+                        var ends_it = ended && plain_after.slice(ended.index, ended.index + ended[0].length) === ended[0];
+                        if(!ends_it || plain_after.slice(0, ended.index).indexOf("<!--") !== -1){
+                            code[marker] = Math.max(start - (text.length - part.length), 0);
+                            code[own] = own_length - part.length + code[marker];
+                            has_code = true;
+                            return [first + marker, after];
+                        }
                         shown = comment_end_start(in_comment, next + follower_text.slice(from_follower));
                         var head = markers.marker_for(parts, text.slice(0, start)), tail = markers.marker_for(parts, in_comment.slice(0, in_comment.length - shown.length));
                         heads[tail] = head;
@@ -2396,9 +2424,11 @@ jQuery(function(){
                 });
                 var texts = browser_comments(copy).filter(function(text){ return text.search(markers.found) !== -1; });
                 if(!texts.length && !whole.length && !ends.length && !/<!---?>/.test(copy)) return;
-                // The number of comments of each text in the content.
+                // The number of comments of each text in the content. A "<!--" that is code in a match
+                // starts no comment there.
+                var as_code_written = function(text){ return hidden.as_written(markers.as_written(text, parts, as_code), protect_comments); };
                 var in_content = Object.create(null), found = [];
-                tinymce.each(browser_comments(e.content), function(text){ in_content[text] = (in_content[text] || 0) + 1; });
+                tinymce.each(browser_comments(has_code ? as_code_written(copy) : e.content), function(text){ in_content[text] = (in_content[text] || 0) + 1; });
                 tinymce.each(texts, function(text){
                     var comment = comment_in(copy, text), data = as_read(as_written(text));
                     if(!comment) return;
@@ -2497,7 +2527,7 @@ jQuery(function(){
                     var empty = empties[last], after_it = hidden_parts.slice(empty[1]);
                     var next = after_it.search(follows), closed = after_it.search(/--!?>/);
                     if(next === -1 || (closed !== -1 && closed < next)) continue;
-                    if(open_text(as_written(copy.slice(0, empty[0])) + "<!--", probe) !== "") continue;
+                    if(open_text(as_code_written(copy.slice(0, empty[0])) + "<!--", probe) !== "") continue;
                     kept.push({start: empty[0], end: empty[1], rest: "", comments: [empty]});
                     hidden_parts = hidden_parts.slice(0, empty[0]) + PART + new Array(empty[1] - empty[0]).join(FILLER) + after_it;
                 }

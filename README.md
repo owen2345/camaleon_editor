@@ -100,10 +100,11 @@ page that loads the grid editor, a match also comes back in these places:
 - In the content of a media element that the editor shows as a preview, as it was written. With
   `media_filter_html: true`, a match in an attribute value there comes back encoded.
 - In a comment, as it was written, with the whole comment. A comment can also start at a `<!--` in
-  a match, when the match does not close it. A match can also hold only the first or the last
-  characters of a `<!--` or of a `-->`, and two matches can share it. Such a comment comes back with
-  each whole match. A comment that nothing closes ends at the end of the content, as a browser reads
-  it. It comes back with an end: `-->`, or `--!>` after a `--!`.
+  a match, when the content after the match ends that comment. A match can also hold only the first
+  or the last characters of a `<!--` or of a `-->`, and two matches can share it. Such a comment
+  comes back with each whole match. A comment that starts in the content and that nothing closes
+  ends at the end of the content, as a browser reads it. It comes back with an end: `-->`, or
+  `--!>` after a `--!`.
 - In a comment that ends in the match, as it was written, with the comment. A browser ends a comment
   at a `-->` in a match, and it ends `<!-->` and `<!--->` at once. The text after such a comment is
   text, as a browser reads it. An empty comment `<!-->` or `<!--->` before a match also comes back
@@ -126,6 +127,10 @@ written, with that match.
 
 Limits:
 
+- A `<!--` in a match starts a comment only when the content after the match ends that comment.
+  Without that end, the match is code for the editor, for example a string with `<!--`. The same
+  applies when a match holds a character of that end, or when a `<!--` of the content comes before
+  that end.
 - A match in a tag, outside a quoted attribute value, breaks the tag. A match that holds a `<` and
   more than the first characters of a tag name is code for the editor. Thus a `>` after such a match
   is text, and a tag that starts in the match is no tag.

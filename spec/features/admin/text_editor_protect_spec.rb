@@ -491,17 +491,32 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
 
     # A browser can start a comment at a "<!--" in a match, when the match does not close that comment.
-    # The comment then ends after the match.
+    # The editor keeps that comment only when the content after the match ends it.
     it 'gives back a comment that starts in a part as it was written' do
       content = '<p>a <% x <!-- y %> --> b</p><p>c</p>'
 
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
-    it 'gives back a comment that starts in a part and that nothing closes, and adds "-->"' do
-      answer = through_the_text_editor('<p>a</p><% x <!-- y %><p>b</p>')
+    # Without that end, the match is code for the editor, for example a string with "<!--". An end
+    # in a later match does not count, nor the end of a comment that starts in the content.
+    {
+      '<p>a <%= "<!--" %> b</p><p>c</p>' => 'a  bc',
+      '<p>a</p><% x <!-- y %><p>b</p>' => 'ab',
+      '<p>a <%= "<!--" %> b</p><p>c <%= "-->" %> d</p>' => 'a  bc  d',
+      '<p>a <%= "<!--" %> b</p><!-- c --><p>d</p>' => 'a  bd'
+    }.each do |content, text|
+      it "gives back #{content} as it was written, and shows the text after the match" do
+        answer = page.evaluate_script(<<~JS, content)
+          (function(markup){
+            var editor = tinymce.get('protected');
+            editor.setContent(markup);
+            return [editor.getBody().textContent, editor.getContent().replace(/\\n/g, '')];
+          })(arguments[0])
+        JS
 
-      expect(answer.delete("\n")).to eq('<p>a</p><% x <!-- y %><p>b</p>-->')
+        expect(answer).to eq([text, content])
+      end
     end
 
     it 'gives back a part that closes its own comment as it was written' do
