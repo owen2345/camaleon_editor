@@ -129,6 +129,8 @@ Limits:
 - A match in a tag, outside a quoted attribute value, breaks the tag. A match that holds a `<` and
   more than the first characters of a tag name is code for the editor. Thus a `>` after such a match
   is text, and a tag that starts in the match is no tag.
+- A match that starts in a tag and holds its `>` breaks the tag when another match is in that tag
+  before it. That other match can also hold only the start of the tag.
 - A match can hold the `?>` that ends a processing instruction, with text before and after it.
   The match is code for the editor, so the processing instruction ends at the next `?>` or `/>`
   of the content. The editor shows no content before that end, and gives it back as it was
