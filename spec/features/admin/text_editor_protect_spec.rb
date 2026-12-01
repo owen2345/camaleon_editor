@@ -547,6 +547,15 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
     end
 
+    # The editor keeps "@@b<!-- k -->" as one part, and a marker of letters takes its place. Those
+    # letters and the "<" of the next comment do not make "@@a" a match.
+    it 'gives back a comment after a kept comment that follows the start of a match as it was written' do
+      set_up_text_editors(%w[ends], 'cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+</g]})')
+      content = '<p>@@a@@b<!-- k --><!-- j --> d</p><p>c</p>'
+
+      expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
+    end
+
     # A browser reads the text from "<?" to the next ">" as one comment. A "<!--" in that text starts
     # no comment.
     context 'with a match that holds a "<!--" after "<?"' do
@@ -944,6 +953,41 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       content = '<p>a &lt;!--mce:protected %3C--&gt; b</p>'
 
       expect(through_the_text_editor(content, id: 'two').delete("\n")).to eq(content)
+    end
+
+    # A marker of letters takes the place of a match. A later pattern counts a match that touches a
+    # marker only as it matches in the content as it was written. Here that content has no match of
+    # the later pattern, so the author still sees "[a" and "b]" in the editor.
+    it 'leaves the text around a match in the editor when only the marker makes a later pattern match' do
+      set_up_text_editors(%w[two], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /\\[\\w+\\]/g]})
+      JS
+      answer = page.evaluate_script(<<~JS)
+        (function(){
+          var editor = tinymce.get('two');
+          editor.setContent('<p>[a<% x %>b] c</p>');
+          return [editor.getBody().textContent, editor.getContent()];
+        })()
+      JS
+
+      expect(answer).to eq(['[ab] c', '<p>[a<% x %>b] c</p>'])
+    end
+
+    # In the content, the later pattern matches only "@@a". The letters of the marker after it do not
+    # make that match longer, so the editor has one protect comment for each match.
+    it 'ends a later match before the marker of an earlier match' do
+      set_up_text_editors(%w[two], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /@@\\w+/g]})
+      JS
+      answer = page.evaluate_script(<<~JS)
+        (function(){
+          var editor = tinymce.get('two');
+          editor.setContent('<p>@@a<% x %> c</p>');
+          return [editor.getBody().innerHTML.split('mce:protected').length - 1, editor.getContent()];
+        })()
+      JS
+
+      expect(answer).to eq([2, '<p>@@a<% x %> c</p>'])
     end
   end
 

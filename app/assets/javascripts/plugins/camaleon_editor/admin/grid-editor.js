@@ -1678,9 +1678,11 @@ jQuery(function(){
         // A part that starts with "!", "/" or "?" keeps the letters: a "<" before it starts markup
         // that ends at a ">".
         //
-        // A match of a later pattern can hold a marker. Its part then holds the earlier match. A match
-        // that starts or ends in a marker does not count: it would break the marker, and the read would
-        // lose the earlier match. The search then goes on at the next character.
+        // A match of a later pattern can touch a marker, because a marker has letters. That match
+        // counts only as the pattern matches there in the content as it was written. When the pattern
+        // gives the same text there, the part of the match holds the earlier match. When it gives a
+        // text that ends before the marker, the match ends there. Any other match that touches a
+        // marker does not count, and the search goes on at the next character.
         var match_markers = function(name, as_text){
             var letters = "mce" + name + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "");
             var prefix = letters + "q", text_prefix = "0" + letters + "w";
@@ -1706,14 +1708,17 @@ jQuery(function(){
                     return (as_text && !/^[a-zA-Z!\/?]/.test(part) ? text_prefix : prefix) + number + "z";
                 },
                 // Writes each match as a marker, and adds the match to parts. The markers of others, a
-                // list of other markers in the content, also stop a match that starts or ends in them.
+                // list of other markers in the content, count as the markers of this list. original
+                // gives a text of the content as it was written, for a match that touches a marker.
+                //
                 // The search finds the matches as replace() finds them. A pattern without the "g" flag,
                 // or a string, gives its first match only, unless every is true. A match in the
                 // protected part of a comment that protected_comments_kept keeps does not count,
                 // because that part is hidden. A match that starts the comment is also in that part.
                 // Thus the first match can be a match after that comment.
-                marked: function(content, patterns, parts, others, every){
+                marked: function(content, patterns, parts, others, every, original){
                     var lists = [markers].concat(others || []);
+                    original = original || function(text){ return markers.as_written(text, parts); };
                     tinymce.each(patterns, function(pattern){
                         // The start and the end of each marker in the content.
                         var spans = [];
@@ -1735,7 +1740,28 @@ jQuery(function(){
                             new RegExp(pattern.source, pattern.flags.indexOf("g") === -1 ? pattern.flags + "g" : pattern.flags) :
                             new RegExp(String(pattern).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"), "g");
                         var first_only = !every && (!regex || !pattern.global), written = "", last = 0, match;
-                        // After an empty match, or a match that cuts a marker, the search goes on at the
+                        // The start of the first marker that the text from start to end touches, or -1.
+                        var touched = function(start, end){
+                            var first = -1;
+                            for(var s = 0; s < spans.length; s++){
+                                if(spans[s][0] < end && spans[s][1] > start && (first === -1 || spans[s][0] < first)) first = spans[s][0];
+                            }
+                            return first;
+                        };
+                        // The end of a match that touches a marker, or -1 when the match does not count.
+                        // A copy of the search with the "y" flag reads the content as it was written, only
+                        // at the start of the match.
+                        var here = new RegExp(search.source, search.flags.indexOf("y") === -1 ? search.flags + "y" : search.flags), all = null;
+                        var counted = function(start, end, marker){
+                            if(marker < start) return -1;
+                            if(all === null) all = original(content);
+                            here.lastIndex = original(content.slice(0, start)).length;
+                            var same = here.exec(all);
+                            if(!same) return -1;
+                            if(!cuts(start, end) && same[0] === original(content.slice(start, end))) return end;
+                            return same[0].length && same[0].length <= marker - start ? start + same[0].length : -1;
+                        };
+                        // After an empty match, or a match that does not count, the search goes on at the
                         // next character. With the "u" or the "v" flag, a character can be two code units.
                         // A search from the second unit starts again at the first, and finds the same match.
                         var two_units = regex && /[uv]/.test(search.flags);
@@ -1744,13 +1770,15 @@ jQuery(function(){
                             return two_units && code >= 0xD800 && code <= 0xDBFF && (content.charCodeAt(at + 1) & 0xFC00) === 0xDC00 ? at + 2 : at + 1;
                         };
                         while((match = search.exec(content))){
-                            var start = match.index, end = start + match[0].length;
+                            var start = match.index, end = start + match[0].length, marker = touched(start, end);
                             if(end === start) search.lastIndex = next(start);
-                            if(cuts(start, end)){
+                            if(marker !== -1) end = counted(start, end, marker);
+                            if(end === -1){
                                 search.lastIndex = next(start);
                                 continue;
                             }
-                            written += content.slice(last, start) + markers.marker_for(parts, markers.as_written(match[0], parts));
+                            if(end > start) search.lastIndex = end;
+                            written += content.slice(last, start) + markers.marker_for(parts, markers.as_written(content.slice(start, end), parts));
                             last = end;
                             if(first_only) break;
                         }
@@ -1824,7 +1852,8 @@ jQuery(function(){
                     }
                     return comment.replace(form, function(found, part){ return unescape(part); });
                 };
-                var marked = markers.marked(copy, patterns, parts, [hidden]);
+                var original = function(text){ return hidden.as_written(markers.as_written(text, parts), comments, matched); };
+                var marked = markers.marked(copy, patterns, parts, [hidden], false, original);
                 return hidden.as_written(markers.as_written(marked, parts, function(part){
                     return "<!--mce:protected " + escape(hidden.as_written(part, comments, matched)) + "-->";
                 }), comments);
@@ -1959,7 +1988,14 @@ jQuery(function(){
                 // The copy marks each match, also each match after the first of a string or of a pattern
                 // without the "g" flag. Otherwise matches_protected_once skips the first match in a kept
                 // comment, and writes the next match in a comment that this listener did not keep.
-                var copy = markers.marked(hidden.marked(e.content, [PROTECTED_COMMENT], protect_comments), patterns, parts, [hidden], true);
+                // A match that touches a marker reads a hidden comment as its match, as
+                // matches_protected_once does.
+                var original = function(text){
+                    return hidden.as_written(markers.as_written(text, parts), protect_comments, function(comment){
+                        return comment.replace(PROTECTED, function(found, part){ return unescape(part); });
+                    });
+                };
+                var copy = markers.marked(hidden.marked(e.content, [PROTECTED_COMMENT], protect_comments), patterns, parts, [hidden], true, original);
                 if(!parts.length) return;
                 // A match can hold a "<!--" that the match does not close. A browser can start a comment
                 // there, and that comment ends after the match. In the copy, the marker hides that "<!--".
