@@ -2023,16 +2023,16 @@ jQuery(function(){
             "%3C%21--mce%3Aprotected%20[\\w@*+\\-.\\/%]*?--%3E",
             "%26lt%3B%21--mce%3Aprotected%20[\\w@*+\\-.\\/%]*?--%26gt%3B"
         ].join("|"), "g");
-        var matches_protected_once = function(editor){
-            var patterns = editor.settings.protect;
-            if(!patterns) return;
-            var hidden = match_markers("protectedhidden"), markers = match_markers("protectedmatch");
-            var sentinels = match_markers("protectedtagend");
+        // Gives the function that writes a hidden comment of the copy as its match. hidden gives the
+        // markers of the comments of the protect setting in the copy. matches_protected_once and
+        // protected_comments_kept use that function.
+        var hidden_matches = function(editor, hidden, copy){
+            var places = null;
             // The hidden markers in an attribute value and in the text of a text area or a title, as the
             // parser of the editor reads the copy. A browser writes a "<" and a ">" there as "&lt;" and
             // "&gt;". The matches are not markers in this copy, so a match that holds a tag can change
             // that reading.
-            var encoded_places = function(copy){
+            var encoded_places = function(){
                 var found = Object.create(null), name = null;
                 var mark = function(text){ text.replace(hidden.found, function(marker){ found[marker] = true; return marker; }); };
                 new tinymce.html.SaxParser({
@@ -2047,6 +2047,24 @@ jQuery(function(){
                 }, editor.schema).parse(copy);
                 return found;
             };
+            // The match of a hidden comment. The form with "&lt;" and "&gt;" is a comment of the
+            // protect setting only in an attribute value and in the text of a text area or a title.
+            // Elsewhere it is text of the content, and stays as it is.
+            return function(comment, marker){
+                var form = PROTECTED;
+                if(comment.indexOf("&lt;") === 0){
+                    places = places || encoded_places();
+                    if(!places[marker]) return comment;
+                    form = PROTECTED_ENCODED;
+                }
+                return comment.replace(form, function(found, part){ return unescape(part); });
+            };
+        };
+        var matches_protected_once = function(editor){
+            var patterns = editor.settings.protect;
+            if(!patterns) return;
+            var hidden = match_markers("protectedhidden"), markers = match_markers("protectedmatch");
+            var sentinels = match_markers("protectedtagend");
             // The editor reads the text from "<?" and a name to the next "?>" or "/>" as a processing
             // instruction. It writes that text encoded, also at each read. A comment of the protect
             // setting there then comes back escaped. For this reason, a processing instruction that
@@ -2099,20 +2117,9 @@ jQuery(function(){
                 return written + marked.slice(last);
             };
             var protect = function(content){
-                var comments = [], parts = [], places = null;
+                var comments = [], parts = [];
                 var copy = hidden.marked(content, [PROTECTED_COMMENT], comments);
-                // The match of a hidden comment. The form with "&lt;" and "&gt;" is a comment of the
-                // protect setting only in an attribute value and in the text of a text area or a title.
-                // Elsewhere it is text of the content, and stays as it is.
-                var matched = function(comment, marker){
-                    var form = PROTECTED;
-                    if(comment.indexOf("&lt;") === 0){
-                        places = places || encoded_places(copy);
-                        if(!places[marker]) return comment;
-                        form = PROTECTED_ENCODED;
-                    }
-                    return comment.replace(form, function(found, part){ return unescape(part); });
-                };
+                var matched = hidden_matches(editor, hidden, copy);
                 var original = function(text){ return hidden.as_written(markers.as_written(text, parts), comments, matched); };
                 var marked = tag_ends_given_back(editor, markers, sentinels, markers.marked(copy, patterns, parts, [hidden], false, original), parts, function(text){
                     return hidden.as_written(text, comments);
@@ -2271,12 +2278,10 @@ jQuery(function(){
                 // without the "g" flag. Otherwise matches_protected_once skips the first match in a kept
                 // comment, and writes the next match in a comment that this listener did not keep.
                 // The search reads a hidden comment as its match, as matches_protected_once does.
-                var original = function(text){
-                    return hidden.as_written(markers.as_written(text, parts), protect_comments, function(comment){
-                        return comment.replace(PROTECTED, function(found, part){ return unescape(part); });
-                    });
-                };
-                var copy = markers.marked(hidden.marked(e.content, [PROTECTED_COMMENT], protect_comments), patterns, parts, [hidden], true, original);
+                var hidden_copy = hidden.marked(e.content, [PROTECTED_COMMENT], protect_comments);
+                var matched = hidden_matches(editor, hidden, hidden_copy);
+                var original = function(text){ return hidden.as_written(markers.as_written(text, parts), protect_comments, matched); };
+                var copy = markers.marked(hidden_copy, patterns, parts, [hidden], true, original);
                 if(!parts.length) return;
                 // A match can start with the end of a tag, or end with the start of a tag. Those
                 // characters stay in the copy, as in matches_protected_once. Thus DOMParser reads
@@ -2546,17 +2551,23 @@ jQuery(function(){
                 // of a match outside them with outside. comments gives the start and the end of each
                 // comment in the copy. For a marker of whole, it also gives the comment in the text
                 // of that marker.
+                //
+                // The text of a match in a protected part can hold a hidden comment, for example after
+                // an undo. The part writes that comment as its match, as matches_protected_once does.
+                // Otherwise the read gives back the comment, and the match is lost.
+                var with_matches = function(text){ return hidden.as_written(text, protect_comments, matched); };
                 tinymce.each(kept, function(part){
                     var written = "", from = part.start;
                     part.comments.sort(function(a, b){ return a[0] - b[0] || a[1] - b[1]; });
                     tinymce.each(part.comments, function(comment){
                         if(comment[1] <= from) return;
-                        var start = Math.max(comment[0], from), text = as_written(copy.slice(start, comment[1])), within = comment[2];
-                        written += outside(as_written(copy.slice(from, start)));
-                        written += within ? outside(text.slice(0, within[0])) + encoded(text.slice(within[0], within[1])) + outside(text.slice(within[1])) : encoded(text);
+                        var start = Math.max(comment[0], from), text = markers.as_written(copy.slice(start, comment[1]), parts);
+                        var within = comment[2] || [0, text.length];
+                        written += outside(original(copy.slice(from, start)) + with_matches(text.slice(0, within[0])));
+                        written += encoded(with_matches(text.slice(within[0], within[1]))) + outside(with_matches(text.slice(within[1])));
                         from = comment[1];
                     });
-                    written += outside(as_written(copy.slice(from, part.end))) + encoded(part.rest);
+                    written += outside(original(copy.slice(from, part.end))) + encoded(part.rest);
                     content += copy.slice(at, part.start) + "<!--mce:protected " + written + "-->";
                     at = part.end;
                 });

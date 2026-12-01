@@ -1054,6 +1054,17 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         .to eq('<p class="raw" title="<% y %>">t</p>')
     end
 
+    # The editor writes a ">" of the text as "&gt;". Thus at an undo, the later pattern also matches
+    # that text. Its match holds the comment of the earlier match, and starts a comment of the content.
+    it 'gives back a match in a later match that starts a comment only after an undo' do
+      set_up_text_editors(%w[two], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /&gt;[\\s\\S]*?<!--/g]})
+      JS
+
+      expect(after_an_undo('<p>a > <% x %> <!-- n --> b</p>', id: 'two').delete("\n"))
+        .to eq('<p>a &gt; <% x %> <!-- n --> b</p>')
+    end
+
     # At an undo, a marker of letters takes the place of the comment of the protect setting in a copy.
     # The search of a later pattern reads the content as it was written, so those letters start no match.
     it 'gives back a match as before the change with a later pattern that can start in a marker' do
