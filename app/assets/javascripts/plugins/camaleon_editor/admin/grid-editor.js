@@ -2278,9 +2278,12 @@ jQuery(function(){
                 // without the "g" flag. Otherwise matches_protected_once skips the first match in a kept
                 // comment, and writes the next match in a comment that this listener did not keep.
                 // The search reads a hidden comment as its match, as matches_protected_once does.
+                var original = function(text){
+                    return hidden.as_written(markers.as_written(text, parts), protect_comments, function(comment){
+                        return comment.replace(PROTECTED, function(found, part){ return unescape(part); });
+                    });
+                };
                 var hidden_copy = hidden.marked(e.content, [PROTECTED_COMMENT], protect_comments);
-                var matched = hidden_matches(editor, hidden, hidden_copy);
-                var original = function(text){ return hidden.as_written(markers.as_written(text, parts), protect_comments, matched); };
                 var copy = markers.marked(hidden_copy, patterns, parts, [hidden], true, original);
                 if(!parts.length) return;
                 // A match can start with the end of a tag, or end with the start of a tag. Those
@@ -2554,20 +2557,22 @@ jQuery(function(){
                 //
                 // The text of a match in a protected part can hold a hidden comment, for example after
                 // an undo. The part writes that comment as its match, as matches_protected_once does.
-                // Otherwise the read gives back the comment, and the match is lost.
-                var with_matches = function(text){ return hidden.as_written(text, protect_comments, matched); };
+                // Otherwise the read gives back the comment, and the match is lost. A hidden comment in
+                // the text of a comment of the content stays as it was written.
+                var matched = hidden_matches(editor, hidden, hidden_copy);
+                var match_written = function(text){ return hidden.as_written(text, protect_comments, matched); };
+                var part_written = function(text){ return hidden.as_written(markers.as_written(text, parts, match_written), protect_comments); };
                 tinymce.each(kept, function(part){
                     var written = "", from = part.start;
                     part.comments.sort(function(a, b){ return a[0] - b[0] || a[1] - b[1]; });
                     tinymce.each(part.comments, function(comment){
                         if(comment[1] <= from) return;
-                        var start = Math.max(comment[0], from), text = markers.as_written(copy.slice(start, comment[1]), parts);
-                        var within = comment[2] || [0, text.length];
-                        written += outside(original(copy.slice(from, start)) + with_matches(text.slice(0, within[0])));
-                        written += encoded(with_matches(text.slice(within[0], within[1]))) + outside(with_matches(text.slice(within[1])));
+                        var start = Math.max(comment[0], from), within = comment[2], text = within && markers.as_written(copy.slice(start, comment[1]), parts);
+                        written += outside(part_written(copy.slice(from, start)));
+                        written += within ? outside(match_written(text.slice(0, within[0]))) + encoded(match_written(text.slice(within[0], within[1]))) + outside(match_written(text.slice(within[1]))) : encoded(part_written(copy.slice(start, comment[1])));
                         from = comment[1];
                     });
-                    written += outside(original(copy.slice(from, part.end))) + encoded(part.rest);
+                    written += outside(part_written(copy.slice(from, part.end))) + encoded(part.rest);
                     content += copy.slice(at, part.start) + "<!--mce:protected " + written + "-->";
                     at = part.end;
                 });

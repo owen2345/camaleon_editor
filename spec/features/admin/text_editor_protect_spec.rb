@@ -901,6 +901,17 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       end
     end
 
+    # In the title of an svg, the editor reads the form of the protect comment with "&lt;" and "&gt;" as
+    # a comment of the protect setting. In a comment of the content, that form is text of the comment.
+    it 'gives back that form of the protect comment in a comment in the title of an svg as it was written' do
+      set_up_text_editors(%w[drawings], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g], extended_valid_elements: 'svg[*]'})
+      JS
+      content = '<p><svg><title><!-- n &lt;!--mce:protected %3C--&gt; <% x %> --></title></svg></p>'
+
+      expect(through_the_text_editor(content, id: 'drawings').delete("\n")).to eq(content)
+    end
+
     # DOMParser reads the content of a noscript element as markup. A page and the editor read it as raw
     # text.
     it 'gives back a comment with a part in a noscript element as it was written' do
