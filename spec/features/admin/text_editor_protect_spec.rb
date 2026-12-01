@@ -519,6 +519,20 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       end
     end
 
+    # The "<!--" of such a match starts no comment, so a comment of the content after the match
+    # stays a comment.
+    it 'gives back a comment with a match after a match that is code as it was written' do
+      content = '<p>a <%= "<!--" %> b</p><!-- n <% y %> --><p>c</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    it 'gives back a comment that ends in a match after a match that is code as it was written' do
+      content = '<p>a <%= "<!--" %> b</p><p>c <!-- n <% x --> y %> d</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
     it 'gives back a part that closes its own comment as it was written' do
       content = '<p>a <% x <!-- y --> %> b</p><p>c</p>'
 
