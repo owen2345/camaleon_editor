@@ -2733,9 +2733,15 @@ jQuery(function(){
         // An undo level holds the markup of each node at the root of the document. The editor writes
         // an element, a text and a comment there, and leaves out each other node. A browser can make
         // a node of a processing instruction, and an undo then loses that node. For this reason, the
-        // level of a document with such a node gets the raw content of the editor, which holds each
-        // node. The editor makes a level in fragments for a document with a frame. Such a level
-        // becomes a level with content.
+        // level of a document with such a node also keeps the raw content of the editor, which holds
+        // each node. The editor writes a level back as a raw write of its content. The first
+        // listener of that write gives it the raw content of the level.
+        //
+        // The content of the level stays as the editor made it. The editor compares that content
+        // with a level that it makes from the document, for example at the first key. With the
+        // processing instruction in that content, a key that changes nothing counts as a change.
+        // The editor makes a level in fragments for a document with a frame, and writes it back
+        // node by node. Such a level becomes a level with content, which gets a raw write.
         //
         // The editor writes a line break after each processing instruction. At the next read, its
         // parser keeps that line break as a space when no block comes after it, for example before
@@ -2743,20 +2749,49 @@ jQuery(function(){
         // save thus adds an empty paragraph that nobody wrote. The parser gives that text to the
         // filter with no characters, and the filter removes its paragraph. A paragraph of the
         // content has no such text, and stays.
+        //
+        // The editor adds a "br" to that empty paragraph, before or after the filter gets the text.
+        // It makes the same paragraph of white space and a "<br>" of the content, and that paragraph
+        // is content. The parser gives the filter each "br" of the content, but not the "br" that
+        // the editor adds. The filter gets the texts and those "br" elements in two calls, in an
+        // order that the content decides. Thus the filter puts a paragraph back when the "br" of
+        // that paragraph comes in the later call.
         var root_instructions_kept = function(editor){
             editor.on("BeforeAddUndo", function(e){
                 if(e.isDefaultPrevented()) return;
-                var nodes = editor.getBody().childNodes, found = false;
+                var nodes = editor.getBody().childNodes, found = false, level = e.level;
                 for(var i = 0; i < nodes.length && !found; i++) found = nodes[i].nodeType === 7;
+                level.with_instructions = null;
                 if(!found) return;
-                tinymce.util.Tools.extend(e.level, {type: "complete", fragments: null, content: editor.getContent({format: "raw", no_events: true})});
+                if(level.type === "fragmented") tinymce.util.Tools.extend(level, {type: "complete", fragments: null, content: level.fragments.join("")});
+                level.with_instructions = editor.getContent({format: "raw", no_events: true});
             });
+            editor.on("BeforeSetContent", function(e){
+                if(e.format !== "raw" || typeof e.content !== "string" || !editor.undoManager) return;
+                var levels = editor.undoManager.data;
+                for(var i = levels.length - 1; i >= 0; i--){
+                    if(!levels[i].with_instructions || levels[i].content !== e.content) continue;
+                    e.content = levels[i].with_instructions;
+                    return;
+                }
+            }, true);
             editor.on("PreInit", function(){
-                editor.parser.addNodeFilter("#text", function(nodes){
+                // args is the same object in each call of one read. content_breaks gives each "br" of
+                // the content, and removed gives each paragraph with a "br" that the filter removed.
+                editor.parser.addNodeFilter("#text,br", function(nodes, name, args){
+                    if(name === "br"){
+                        args.content_breaks = nodes;
+                        tinymce.each(args.removed, function(paragraph){
+                            if(nodes.indexOf(paragraph.br) !== -1) paragraph.after.parent.insert(paragraph.block, paragraph.after);
+                        });
+                        return;
+                    }
                     for(var i = 0; i < nodes.length; i++){
-                        var text = nodes[i], block = text.parent;
+                        var text = nodes[i], block = text.parent, br = text.next;
                         if(text.value !== "" || !block || !block.prev || block.prev.type !== 7) continue;
-                        if(block.firstChild !== text || (text.next && (text.next.name !== "br" || text.next.next))) continue;
+                        if(block.firstChild !== text || (br && (br.name !== "br" || br.next))) continue;
+                        if(br && args.content_breaks && args.content_breaks.indexOf(br) !== -1) continue;
+                        if(br) (args.removed = args.removed || []).push({block: block, br: br, after: block.prev});
                         block.remove();
                     }
                 });
