@@ -135,7 +135,7 @@ Limits:
 - A match can hold only a part of a `<!--`. When the content holds the `<!` of that `<!--`, the
   comment starts in the content, and the limit above does not apply. When the match holds that `<`
   or that `!`, the limit above applies. With only the `<` in the content, the editor writes that
-  `<` as `&lt;` when the match is code.
+  `<` in text as `&lt;` when the match is code.
 - A match in a tag, outside a quoted attribute value, breaks the tag. A match that holds a `<` and
   more than the first characters of a tag name is code for the editor. Thus a `>` after such a match
   is text, and a tag that starts in the match is no tag.
