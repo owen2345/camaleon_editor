@@ -2142,8 +2142,8 @@ jQuery(function(){
         // A browser can end a comment in a match, for example at a "-->". Thus the listener keeps a
         // comment only when DOMParser also reads that comment in the content. A comment can also start
         // at a "<!--" in a match, or at a "<!--" that a match holds only a part of. That comment
-        // counts only when the content after the match ends it. A match can also hold the end of a
-        // comment, or only a part of it. Then the protected part holds that match.
+        // counts only when the content after the match ends it before the next "<". A match can also
+        // hold the end of a comment, or only a part of it. Then the protected part holds that match.
         //
         // DOMParser runs no script and loads nothing. It reads the content of a noscript element as
         // markup, but a page and the editor read it as raw text. There the filter also gives back the
@@ -2313,7 +2313,7 @@ jQuery(function(){
                 // those matches.
                 var taken = Object.create(null), ends = [];
                 // A "<!--" in a match starts a comment only when the content after the match ends
-                // that comment. A match must hold no character of that end, and no "<!--" of the
+                // that comment. A match must hold no character of that end, and no "<" of the
                 // content can come before it. Otherwise the match is code for the editor, and the
                 // listener reads no comment there. code gives the place
                 // of that "<!--" in the part of a marker. as_code writes such a part with a space in
@@ -2402,12 +2402,13 @@ jQuery(function(){
                         var later = copy.slice(at + found.length), content_after = in_comment + next + markers.as_written(later, parts).slice(from_follower);
                         if(in_comment.length < 2 && /^-?>/.test(content_after)) return [first + marker, after];
                         // The first end of the comment must be in the content after the match, with no
-                        // character in a match. A "<!--" of the content before that end starts a comment
-                        // of its own, which has that end. Otherwise the match is code, and stays one marker.
+                        // character in a match. No "<" of the content can come before that end: a kept
+                        // comment hides a tag that starts there from the editor, and the save then loses
+                        // or adds a closing tag. Without such an end, the match is code, and stays one marker.
                         var plain_after = masked(in_comment) + next + markers.as_written(later, parts, masked).slice(from_follower);
                         var ended = /--!?>/.exec(content_after);
                         var ends_it = ended && plain_after.slice(ended.index, ended.index + ended[0].length) === ended[0];
-                        if(!ends_it || plain_after.slice(0, ended.index).indexOf("<!--") !== -1){
+                        if(!ends_it || plain_after.slice(0, ended.index).indexOf("<") !== -1){
                             code[marker] = Math.max(start - (text.length - part.length), 0);
                             code[own] = own_length - part.length + code[marker];
                             has_code = true;

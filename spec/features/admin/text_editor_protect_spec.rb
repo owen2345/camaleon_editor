@@ -519,6 +519,22 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       end
     end
 
+    # A "<" of the content before that end can start a tag. A kept comment hides that tag from the
+    # editor, and the save then loses or adds a closing tag. Thus the match is code there too, and
+    # the editor writes a "-->" in text as "--&gt;".
+    {
+      '<p>a <%= "<!--" %> b</p><script>var s = "-->";</script><p>c</p>' =>
+        '<p>a <%= "<!--" %> b</p><script>var s = "-->";</script><p>c</p>',
+      '<p>a <%= "<!--" %> b</p><div><p>c --> d</p></div><p>e</p>' =>
+        '<p>a <%= "<!--" %> b</p><div><p>c --&gt; d</p></div><p>e</p>',
+      '<p>a <%= "<!--" %> b</p><p><textarea>x --> y</textarea></p><p>c</p>' =>
+        '<p>a <%= "<!--" %> b</p><p><textarea>x --&gt; y</textarea></p><p>c</p>'
+    }.each do |content, answer|
+      it "keeps each tag of #{content}" do
+        expect(through_the_text_editor(content).delete("\n")).to eq(answer)
+      end
+    end
+
     # The "<!--" of such a match starts no comment, so a comment of the content after the match
     # stays a comment.
     it 'gives back a comment with a match after a match that is code as it was written' do
