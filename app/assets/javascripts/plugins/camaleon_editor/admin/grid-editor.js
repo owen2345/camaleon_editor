@@ -2405,10 +2405,15 @@ jQuery(function(){
                         // character in a match. No "<" of the content can come before that end: a kept
                         // comment hides a tag that starts there from the editor, and the save then loses
                         // or adds a closing tag. Without such an end, the match is code, and stays one marker.
+                        //
+                        // A "<!--" can start with the "<!" of the content, and end with the first
+                        // characters of the match. That comment starts in the content, so it needs no
+                        // such end. A "<" alone starts no markup, so there the match needs that end.
                         var plain_after = masked(in_comment) + next + markers.as_written(later, parts, masked).slice(from_follower);
                         var ended = /--!?>/.exec(content_after);
                         var ends_it = ended && plain_after.slice(ended.index, ended.index + ended[0].length) === ended[0];
-                        if(!ends_it || plain_after.slice(0, ended.index).indexOf("<") !== -1){
+                        var from_content = joined && start === 0 && first.length > 1;
+                        if(!from_content && (!ends_it || plain_after.slice(0, ended.index).indexOf("<") !== -1)){
                             code[marker] = Math.max(start - (text.length - part.length), 0);
                             code[own] = own_length - part.length + code[marker];
                             has_code = true;

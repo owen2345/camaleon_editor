@@ -595,6 +595,35 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       end
     end
 
+    # The content can hold the "<!" of that "<!--". Then the comment starts in the content. It needs
+    # no end before the next "<", and a comment that nothing closes gets an end.
+    ['--', '-'].each do |piece|
+      it "gives back a comment whose \"<!--\" ends with the \"#{piece}\" of a match and that ends after a tag" do
+        set_up_text_editors(%w[pieces],
+                            "cama_get_tinymce_settings({selector: selector, protect: [/#{piece}\\[\\w+\\]/g]})")
+        content = '<p>a <!--[x] y</p><p>b --> c</p><p>d</p>'
+
+        expect(through_the_text_editor(content, id: 'pieces').delete("\n")).to eq(content)
+      end
+
+      it "adds \"-->\" to a comment whose \"<!--\" ends with the \"#{piece}\" of a match and that nothing closes" do
+        set_up_text_editors(%w[pieces],
+                            "cama_get_tinymce_settings({selector: selector, protect: [/#{piece}\\[\\w+\\]/g]})")
+        answer = through_the_text_editor('<p>a <!--[x] y b</p><p>c</p>', id: 'pieces')
+
+        expect(answer.delete("\n")).to eq('<p>a <!--[x] y b</p><p>c</p>--></p>')
+      end
+    end
+
+    # The content can hold only the "<" of that "<!--". Then the match is code when the content does
+    # not end the comment before the next "<". The editor writes that "<" as "&lt;".
+    it 'gives back the "<" before a match that starts with "!--" as "&lt;" when nothing closes the comment' do
+      set_up_text_editors(%w[pieces], 'cama_get_tinymce_settings({selector: selector, protect: [/!--\\[\\w+\\]/g]})')
+      answer = through_the_text_editor('<p>a <!--[x] y b</p><p>c</p>', id: 'pieces')
+
+      expect(answer.delete("\n")).to eq('<p>a &lt;!--[x] y b</p><p>c</p>')
+    end
+
     it 'gives back a comment that starts before a match and ends in it as it was written' do
       set_up_text_editors(%w[pieces], 'cama_get_tinymce_settings({selector: selector, protect: [/--\\[\\w+\\] -->/g]})')
       content = '<p>a <!--[x] --> b</p><p>c</p>'
