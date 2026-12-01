@@ -113,6 +113,9 @@ page that loads the grid editor, a match also comes back in these places:
 - At the start or the end of a tag. A match can start with the end of a tag, `>` or `/>`. It can
   also end with the start of a tag, `<` or `</`. Those characters stay in the content, and the tag
   stays a tag. The rest of the match comes back as it was written.
+- In a tag that the match holds a part of. A match can end with the `<` and the first characters of
+  the tag name. It can also start in a tag and hold its `>`. The part of the match in the tag
+  stays in the content, and the tag stays a tag.
 - At the start or the end of a processing instruction. A match can end with the `<?`, start with
   the `?>`, or end with the `?>`. It can also hold only the `<` or the `>`, or only the `?` before
   the `>`. Those characters stay in the content, as the start and the end of a tag do.
@@ -123,8 +126,9 @@ written, with that match.
 
 Limits:
 
-- A match can hold more of a tag than its start or its end, for example a part of its name. The
-  editor then shows the rest of the tag as text.
+- A match in a tag, outside a quoted attribute value, breaks the tag. A match that holds a `<` and
+  more than the first characters of a tag name is code for the editor. Thus a `>` after such a match
+  is text, and a tag that starts in the match is no tag.
 - A match can hold the `?>` that ends a processing instruction, with text before and after it.
   The match is code for the editor, so the processing instruction ends at the next `?>` or `/>`
   of the content. The editor shows no content before that end, and gives it back as it was

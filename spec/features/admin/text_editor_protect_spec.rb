@@ -1143,6 +1143,56 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(elements_and_content(content, 'p')).to eq([2, content])
     end
 
+    # A match can end with the "<" and the first characters of a tag name. It can also start in a
+    # tag that starts before it, and hold the ">" of that tag. The part of the match in the tag
+    # stays in the content.
+    context 'with a match that holds more of a tag' do
+      # The elements that the editor shows for the markup, and the content that it gives back.
+      def elements_and_content_with(patterns, markup, selector)
+        set_up_text_editors(%w[more], "cama_get_tinymce_settings({selector: selector, protect: #{patterns}})")
+        page.evaluate_script(<<~JS, markup, selector)
+          (function(markup, selector){
+            var editor = tinymce.get('more');
+            editor.setContent(markup);
+            return [editor.getBody().querySelectorAll(selector).length, editor.getContent().replace(/\\n/g, '')];
+          })(arguments[0], arguments[1])
+        JS
+      end
+
+      it 'gives back a match that ends with the first characters of a tag name as it was written' do
+        content = '<p>@@a<em>b @@c</em> d</p>'
+
+        expect(elements_and_content_with('[/@@\w+<\/?e/g]', content, 'em')).to eq([1, content])
+      end
+
+      it 'gives back a match that starts with the last characters of a tag name as it was written' do
+        content = '<p>a <em>[y] b</em></p>'
+
+        expect(elements_and_content_with('[/m>\[\w+\]/g]', content, 'em')).to eq([1, content])
+      end
+
+      it 'gives back a match that starts in an attribute value and holds the ">" of the tag as it was written' do
+        content = '<p class="x">[y] b</p>'
+
+        expect(elements_and_content_with('[/x">\[\w+\]/g]', content, 'p.x')).to eq([1, content])
+      end
+
+      # The match is code for the editor. A "<" and a letter in it start no tag, also when a ">"
+      # comes after the match.
+      it 'gives back a match that holds a "<" and more than a name as one part' do
+        content = '<p>{{ a<b }} c &gt; d</p>'
+
+        expect(elements_and_content_with('[/\{\{[\s\S]*?\}\}/g]', content, 'b, strong')).to eq([0, content])
+      end
+
+      it 'gives back a match with a ">" in a quoted attribute value as one part' do
+        content = '<p title="{{ a &gt; b }}">c</p>'
+
+        expect(elements_and_content_with('[/\{\{[\s\S]*?\}\}/g]', '<p title="{{ a > b }}">c</p>',
+                                         'p[title]')).to eq([1, content])
+      end
+    end
+
     it 'gives back a match that starts with the ">" of a tag after an undo' do
       content = '<p>a</p><p>[y] b</p>'
       answer = page.evaluate_script(<<~JS, content)

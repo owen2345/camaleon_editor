@@ -22,6 +22,10 @@ A match of a `protect` pattern can hold the `<?` or the `?>` of a processing ins
 
 A match of a `protect` pattern can start with the end of a tag, `>` or `/>`. It can also end with the start of a tag, `<` or `</`. The editor showed the rest of such a tag as text. Now the tag stays a tag. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
 
+### Fix: a match that holds a part of a tag no longer breaks the tag
+
+A match of a `protect` pattern can end with the first characters of a tag name, or start in a tag and hold its `>`. The editor showed such a tag as text, or lost the content. Now the part of the match in the tag stays in the content. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
 ### Fix: the protect setting writes each match one time
 
 An undo no longer breaks a match. With more than one `protect` pattern, a pattern no longer matches in a match of an earlier pattern. [#32](https://github.com/owen2345/camaleon_editor/pull/32).

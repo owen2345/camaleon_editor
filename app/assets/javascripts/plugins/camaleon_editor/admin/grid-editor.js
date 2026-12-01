@@ -1796,8 +1796,13 @@ jQuery(function(){
         // A match can start with the end of a tag, ">" or "/>", or end with the start of a tag, "<" or
         // "</". A comment of the protect setting in that place breaks the tag: the editor reads the
         // rest of the tag as text. For this reason, those characters stay in the copy as they are,
-        // and only the rest of the match keeps a marker. A match that holds more of a tag stays one
-        // marker.
+        // and only the rest of the match keeps a marker.
+        //
+        // A match can also end with the "<" and the first characters of the name. It can also
+        // start in a tag that starts before it, and hold the ">" of that tag. Then the part of the
+        // match in the tag stays in the copy. Such a match starts in the name, or the parser reads
+        // its comment in the tag, outside a quoted value. A match that holds a "<" and more than a
+        // name is code for the editor, and stays one marker.
         //
         // The same applies to a processing instruction. A match can end with its start, "<?" or
         // "<" before the "?". It can start with its end, "?>" or ">" after the "?". It can also end
@@ -1828,90 +1833,149 @@ jQuery(function(){
         // reason, the parser reads the copy again with only the places that counted, until each
         // place counts.
         var tag_ends_given_back = function(editor, markers, sentinels, copy, parts, shown){
-            var places = [], by_marker = Object.create(null);
+            var places = [], inner = [], by_marker = Object.create(null);
             copy.replace(markers.found, function(marker, letters, at){
                 var part = markers.as_written(marker, parts), lead = /^[\/?]?>/.exec(part), rest = lead ? part.slice(lead[0].length) : part;
-                var tail = /<[\/?]?$/.exec(rest), close = tail ? null : /\?>?$/.exec(rest);
+                var tail = /<[\/?]?(?:[A-Za-z][A-Za-z0-9\-_:.]*)?$/.exec(rest), close = tail ? null : /\?>?$/.exec(rest);
                 if(close && close[0] === "?" && copy.charAt(at + marker.length) !== ">") close = null;
-                if(lead || tail || close)
-                    places.push({marker: marker, part: part, lead: lead ? lead[0] : "", tail: tail ? tail[0] : "", close: close ? close[0] : ""});
+                var place = {marker: marker, part: part, lead: lead ? lead[0] : "", tail: tail ? tail[0] : "", close: close ? close[0] : ""};
+                if(lead || tail || close) places.push(place);
+                // The match can start in a tag only when a "<" comes after the last ">" before it.
+                if(!lead && part.indexOf(">") !== -1 && copy.lastIndexOf("<", at) > copy.lastIndexOf(">", at)) inner.push(place);
                 return marker;
             });
-            if(!places.length) return copy;
+            if(!places.length && !inner.length) return copy;
             var rest_of = function(place){
                 return place.part.slice(place.lead.length, place.part.length - place.tail.length - place.close.length);
             };
             var atom = function(marker){ return "<!--mce:protected " + marker + "-->"; };
             var at_end = new RegExp("(?:" + sentinels.found.source + ")$"), in_name = new RegExp(markers.found.source);
             var before_end = new RegExp("(" + sentinels.found.source + ")>", "g");
-            for(var all = false; !all && places.length;){
-                var list = [], ends = Object.create(null), starts = Object.create(null), closes = Object.create(null);
-                var moved = Object.create(null), counted = Object.create(null);
-                by_marker = Object.create(null);
-                tinymce.each(places, function(place){ by_marker[place.marker] = place; });
-                var text = shown(copy.replace(markers.found, function(marker){
-                    var place = by_marker[marker];
-                    if(!place) return atom(marker);
-                    place.after = place.lead && sentinels.marker_for(list, "");
-                    place.before = place.tail && sentinels.marker_for(list, "");
-                    place.closed = place.close && sentinels.marker_for(list, "");
-                    if(place.after) ends[place.after] = true;
-                    if(place.before) starts[place.before] = true;
-                    if(place.closed) closes[place.closed] = true;
-                    if(place.close === "?") moved[place.closed] = true;
-                    return place.lead + place.after + (rest_of(place) && atom(marker)) + place.before + place.tail + place.close + place.closed;
-                }).replace(before_end, function(found, sentinel){ return moved[sentinel] ? ">" + sentinel : found; }));
-                var kind = "", open = null;
-                var token = function(name){
-                    return function(){
-                        kind = name;
-                        open = null;
+            // The markers that the parser reads in an attribute name.
+            var in_tag = Object.create(null);
+            // The parser reads the copy until each place counts.
+            var settled = function(){
+                for(var all = false; !all;){
+                    var list = [], ends = Object.create(null), starts = Object.create(null), closes = Object.create(null);
+                    var moved = Object.create(null), counted = Object.create(null);
+                    by_marker = Object.create(null);
+                    in_tag = Object.create(null);
+                    tinymce.each(places, function(place){ by_marker[place.marker] = place; });
+                    var text = shown(copy.replace(markers.found, function(marker){
+                        var place = by_marker[marker];
+                        if(!place) return atom(marker);
+                        place.after = place.lead && sentinels.marker_for(list, "");
+                        place.before = place.tail && sentinels.marker_for(list, "");
+                        place.closed = place.close && sentinels.marker_for(list, "");
+                        if(place.after) ends[place.after] = true;
+                        if(place.before) starts[place.before] = true;
+                        if(place.closed) closes[place.closed] = true;
+                        if(place.close === "?") moved[place.closed] = true;
+                        return place.lead + place.after + (rest_of(place) && atom(marker)) + place.before + place.tail + place.close + place.closed;
+                    }).replace(before_end, function(found, sentinel){ return moved[sentinel] ? ">" + sentinel : found; }));
+                    var kind = "", open = null;
+                    var token = function(name){
+                        return function(){
+                            kind = name;
+                            open = null;
+                        };
                     };
-                };
+                    new tinymce.html.SaxParser({
+                        validate: false,
+                        start: function(name, attributes){
+                            for(var a = 0; a < attributes.length; a++){
+                                var named = in_name.exec(attributes[a].name);
+                                if(!named) continue;
+                                in_tag[named[0]] = true;
+                                if(open) delete counted[open];
+                            }
+                            kind = "start";
+                            open = null;
+                        },
+                        end: token("end"),
+                        comment: token("comment"),
+                        cdata: token("cdata"),
+                        doctype: token("doctype"),
+                        pi: token("pi"),
+                        text: function(value){
+                            if(open && value === tinymce.html.Entities.decode(text.slice(text.indexOf(open) + open.length))) delete counted[open];
+                            open = null;
+                            var first = sentinels.at_start(value), last = at_end.exec(value);
+                            if(first && ends[first] && !/^(?:comment|cdata|doctype)$/.test(kind)) counted[first] = true;
+                            if(first && closes[first] && kind === "pi") counted[first] = true;
+                            if(last && starts[last[0]] && /^<(?:\/?[A-Za-z]|\?[^\s\/<>])/.test(text.slice(text.indexOf(last[0]) + last[0].length))){
+                                counted[last[0]] = true;
+                                open = last[0];
+                            }
+                            kind = "text";
+                        }
+                    }, editor.schema).parse(text);
+                    all = true;
+                    places = tinymce.grep(places, function(place){
+                        if(place.lead && !counted[place.after]){
+                            place.lead = "";
+                            all = false;
+                        }
+                        if(place.tail && !counted[place.before]){
+                            place.tail = "";
+                            all = false;
+                        }
+                        if(place.close && !counted[place.closed]){
+                            place.close = "";
+                            all = false;
+                        }
+                        return place.lead || place.tail || place.close;
+                    });
+                }
+            };
+            settled();
+            // The end in the part of a tag that starts before the part, or 0. The parser reads the
+            // copy with the part as text. One sentinel goes before the part, and one after each ">"
+            // of the part. The tag counts when its callback gives the first sentinel in the name or
+            // in an attribute. The text after it must also start with a sentinel of a ">".
+            var tag_end_in = function(place){
+                var list = [], start = sentinels.marker_for(list, ""), lengths = Object.create(null), length = 0, holds = false;
+                var until = place.part.length - place.tail.length - place.close.length;
+                var as_text = start + place.part.slice(0, until).replace(/>/g, function(found, at){
+                    var after = sentinels.marker_for(list, "");
+                    lengths[after] = at + 1;
+                    return found + after;
+                }) + place.part.slice(until);
+                var has = function(text){ return (text || "").indexOf(start) !== -1; };
+                var other = function(){ holds = false; };
                 new tinymce.html.SaxParser({
                     validate: false,
                     start: function(name, attributes){
-                        for(var a = 0; open && a < attributes.length; a++){
-                            if(in_name.test(attributes[a].name)) delete counted[open];
-                        }
-                        kind = "start";
-                        open = null;
+                        holds = has(name);
+                        for(var a = 0; a < attributes.length; a++) holds = holds || has(attributes[a].name) || has(attributes[a].value);
                     },
-                    end: token("end"),
-                    comment: token("comment"),
-                    cdata: token("cdata"),
-                    doctype: token("doctype"),
-                    pi: token("pi"),
+                    end: function(name){ holds = has(name); },
+                    comment: other,
+                    cdata: other,
+                    doctype: other,
+                    pi: other,
                     text: function(value){
-                        if(open && value === tinymce.html.Entities.decode(text.slice(text.indexOf(open) + open.length))) delete counted[open];
-                        open = null;
-                        var first = sentinels.at_start(value), last = at_end.exec(value);
-                        if(first && ends[first] && !/^(?:comment|cdata|doctype)$/.test(kind)) counted[first] = true;
-                        if(first && closes[first] && kind === "pi") counted[first] = true;
-                        if(last && starts[last[0]] && /^<(?:\/?[A-Za-z]|\?[^\s\/<>])/.test(text.slice(text.indexOf(last[0]) + last[0].length))){
-                            counted[last[0]] = true;
-                            open = last[0];
-                        }
-                        kind = "text";
+                        var first = sentinels.at_start(value);
+                        if(!length && holds && first && lengths[first]) length = lengths[first];
+                        holds = false;
                     }
-                }, editor.schema).parse(text);
-                all = true;
-                places = tinymce.grep(places, function(place){
-                    if(place.lead && !counted[place.after]){
-                        place.lead = "";
-                        all = false;
-                    }
-                    if(place.tail && !counted[place.before]){
-                        place.tail = "";
-                        all = false;
-                    }
-                    if(place.close && !counted[place.closed]){
-                        place.close = "";
-                        all = false;
-                    }
-                    return place.lead || place.tail || place.close;
-                });
-            }
+                }, editor.schema).parse(shown(copy.replace(markers.found, function(marker){
+                    var set = by_marker[marker];
+                    if(marker === place.marker) return as_text;
+                    return set ? set.lead + (rest_of(set) && atom(marker)) + set.tail + set.close : atom(marker);
+                })));
+                return length;
+            };
+            var more = false;
+            tinymce.each(inner, function(place){
+                var named = /<\/?(?:[A-Za-z][A-Za-z0-9\-_:.]*)?$/.test(copy.slice(0, copy.indexOf(place.marker)));
+                var length = place.lead || !(in_tag[place.marker] || named) ? 0 : tag_end_in(place);
+                if(!length) return;
+                place.lead = place.part.slice(0, length);
+                if(places.indexOf(place) === -1) places.push(place);
+                more = true;
+            });
+            if(more) settled();
             by_marker = Object.create(null);
             tinymce.each(places, function(place){ by_marker[place.marker] = place; });
             return copy.replace(markers.found, function(marker){
