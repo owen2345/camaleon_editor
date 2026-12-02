@@ -655,6 +655,15 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       end
     end
 
+    # The listener reads a long content in pieces: each read of DOMParser takes only the text after
+    # a place where a browser reads markup. Content of more than 4096 characters has such places.
+    it 'gives back each markup with a match of a long content as it was written' do
+      markup = '<p>a <!x <!-- <% y > w %> b</p><p>c </x <!-- <% a --> b %> d</p><p>e <!-- n <% z %> --> f</p>'
+      content = Array.new(60) { |number| "#{markup}<div><p>text #{number} #{'t' * 40}</p></div>" }.join
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
     it 'gives back a "<!--" and a match in an end tag that nothing ends' do
       set_up_text_editors(%w[both], <<~JS)
         cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /\\[\\w+\\]/g]})
