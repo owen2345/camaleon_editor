@@ -129,9 +129,10 @@ page that loads the grid editor, a match also comes back in these places:
   match. Thus that markup comes back as it was written when a match follows it before the next
   `-->`.
 - Before the `>` that ends such markup. That `>` can be in the match, also in a `-->`, or in the
-  text `<!--mce:protected …-->`. A `>` in a quoted attribute value does not end an end tag.
-  Markup that nothing ends comes back with a `>`, but an end tag that no `>` can end stays as the
-  editor reads it. A processing instruction that the editor reads stays as the next item says.
+  text `<!--mce:protected …-->`. A `>` in a quoted attribute value does not end an end tag, also
+  before the match or before the `<!--`. Markup that nothing ends comes back with a `>`, but an
+  end tag that no `>` can end stays as the editor reads it. A processing instruction that the
+  editor reads stays as the next item says.
 - In a processing instruction, as it was written, with the whole processing instruction. The editor
     reads a processing instruction from `<?` and a name to the next `?>` or `/>`.
 - In a doctype, as it was written, with the whole doctype. The editor reads a doctype from

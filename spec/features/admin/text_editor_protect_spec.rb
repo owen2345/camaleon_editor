@@ -580,6 +580,12 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       '<p>a </x <!-- > b <% y %> c</p><p>d</p>',
       '<p>a </x k="<!-- >" r> b</p><!-- n <% y %> --><p>c</p>',
       '<p>a </x k="<% y > " r> <!-- z %> --> b</p><p>c</p>',
+      # That value can hold a ">" before the match or before the "<!--". It can also hold the text
+      # of a protect comment.
+      '<p>a </x k="q>" <% y > <!-- z %> --> b</p><p>c</p>',
+      '<p>a </x k="q>" <!-- > b</p><!-- n <% y %> --><p>c</p>',
+      "<p>a </x k='q>' <!-- <% y > w %> b</p><p>c</p>",
+      '<p>a </x k="<!--mce:protected %3C%25%20x%20%25%3E-->" <% y > <!-- z %> --> b</p><p>c</p>',
       # The editor reads a doctype from "<!DOCTYPE" to the next ">", and drops it. It gets a match
       # as a protect comment, and the ">" of that comment ends the doctype. A browser ends the
       # doctype at the first ">" of the content, also in a match.
@@ -662,6 +668,16 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       content = Array.new(60) { |number| "#{markup}<div><p>text #{number} #{'t' * 40}</p></div>" }.join
 
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    # The ">" of the "-->" ends the end tag, and the text after it is text.
+    it 'gives back a "<!--" and a match in an end tag after a ">" in a quoted attribute value' do
+      set_up_text_editors(%w[both], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /\\[\\w+\\]/g]})
+      JS
+      answer = through_the_text_editor('<p>a </x k="q>" <!-- [w] -->" r> b</p><p>c</p>', id: 'both')
+
+      expect(answer.delete("\n")).to eq('<p>a </x k="q>" <!-- [w] -->" r&gt; b</p><p>c</p>')
     end
 
     it 'gives back a "<!--" and a match in an end tag that nothing ends' do
