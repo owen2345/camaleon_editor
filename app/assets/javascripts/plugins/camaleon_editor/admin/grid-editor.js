@@ -2968,7 +2968,15 @@ jQuery(function(){
                             end_text = ended[0];
                             break;
                         }
-                        if(!empty && stop === -1 && !ends_tag(copy.length, ">")) continue;
+                        // A quoted attribute value can be open at the end of an end tag that nothing
+                        // ends. The part then gives that end tag the quote before the ">".
+                        var last_rest = "";
+                        if(!empty && stop === -1){
+                            tinymce.each([">", "\">", "'>"], function(rest){
+                                if(!last_rest && ends_tag(copy.length, rest)) last_rest = rest;
+                            });
+                            if(!last_rest) continue;
+                        }
                         if(end_text === PART || end_text === FILLER){
                             var later_start = after_place + stop, later_part = null;
                             tinymce.each(kept, function(part){ if(part.start === later_start) later_part = part; });
@@ -2980,7 +2988,7 @@ jQuery(function(){
                             continue;
                         }
                         if(!empty) end_of_markup = stop === -1 ? copy.length : after_place + stop + end_text.length;
-                        if(!empty && stop === -1) part_rest = ">";
+                        if(!empty && stop === -1) part_rest = last_rest;
                         part_end = rest_ends[end_of_markup] === undefined ? end_of_markup : rest_ends[end_of_markup];
                     } else if(!(empty && open_there && open_there.comment && open_there.text === "")) continue;
                     kept.push({start: part_start, end: part_end, rest: part_rest, comments: [[part_start, end_of_markup]]});

@@ -680,6 +680,18 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(answer.delete("\n")).to eq('<p>a </x k="q>" <!-- [w] -->" r&gt; b</p><p>c</p>')
     end
 
+    # A quoted attribute value can be open at the end of an end tag that nothing ends. Only that
+    # quote and a ">" end the end tag.
+    { '"' => '<p>a</p></x k="b <!-- [w] \' c', "'" => "<p>a</p></x k='b <!-- [w] \" c" }.each do |quote, content|
+      it "gives back a \"<!--\" and a match in an end tag that nothing ends with #{quote} and a \">\"" do
+        set_up_text_editors(%w[both], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /\\[\\w+\\]/g]})
+        JS
+
+        expect(through_the_text_editor(content, id: 'both').delete("\n")).to eq("#{content}#{quote}>")
+      end
+    end
+
     it 'gives back a "<!--" and a match in an end tag that nothing ends' do
       set_up_text_editors(%w[both], <<~JS)
         cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /\\[\\w+\\]/g]})
