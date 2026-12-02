@@ -2551,11 +2551,10 @@ jQuery(function(){
                     found.push({start: at, end: at + marker.length, rest: "", comments: [[at, at + marker.length, inner[marker]]]});
                 });
                 // The start in "before" of the comment with the text "text" that ends at the end of
-                // "before", or -1. With written, "before" is content as it was written, else a part of
-                // the copy.
-                var started = function(before, text, written){
+                // "before", or -1. "before" is a part of the copy.
+                var started = function(before, text){
                     for(var s = before.lastIndexOf("<!--"); s !== -1; s = s > 0 ? before.lastIndexOf("<!--", s - 1) : -1){
-                        var read = as_read(written ? before.slice(s + 4) : as_written(before.slice(s + 4)));
+                        var read = as_read(as_written(before.slice(s + 4)));
                         if(read.length > text.length) break;
                         if(read === text) return s;
                     }
@@ -2563,17 +2562,17 @@ jQuery(function(){
                 };
                 // A comment can end before the rest of a match. The text of that comment gives its
                 // start in the copy, and the protected part goes on to the end of the match.
-                // A match can hide the "<!--" of that comment. Then only the content as it was written
-                // has that start. A protected part that starts in the rest of the match then starts at
-                // the end of the comment. Otherwise the editor writes that end as text, for example
-                // ">" as "&gt;".
+                // The copy can have no such start. A match can hide the "<!--" of that comment. A
+                // browser also reads a comment with no "<!--", for example from "<!x" to the next ">".
+                // A protected part that starts in the rest of the match then starts at the end of the
+                // comment. Otherwise the editor writes that end as text, for example ">" as "&gt;".
                 tinymce.each(ends, function(end){
                     var at = copy.indexOf(end.marker), to = at - end.length, stop = at + end.own;
                     var start = started(copy.slice(0, to), end.text);
                     if(start !== -1){
                         var head = heads[markers.at_start(copy.slice(start + 4))];
                         found.push({start: head ? start - head.length : start, end: stop, rest: "", comments: [[start, at]]});
-                    } else if(started(as_written(copy.slice(0, to)), end.text, true) !== -1){
+                    } else {
                         tinymce.each(found, function(part){
                             if(part.start >= at && part.start < stop) part.start = to;
                         });

@@ -477,6 +477,15 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
+    # A browser reads a comment from "<!x" to the next ">", here the ">" of the "-->" in the match.
+    # The editor reads "<!x" as text. The comment that starts in the rest of the match stays a
+    # comment, and the match stays whole.
+    it 'gives back a match that ends a "<!x" comment and starts a comment as it was written' do
+      answer = through_the_text_editor('<p>a <!x <% y --> <!-- z %> --> b</p><p>c</p>')
+
+      expect(answer.delete("\n")).to eq('<p>a &lt;!x <% y --> <!-- z %> --> b</p><p>c</p>')
+    end
+
     # A browser ends "<!-->" and "<!--->" at once. The parser of the editor reads a comment from
     # there to the end of the comment of the match. Thus the empty comment is a protected part.
     ['<!-->', '<!--->'].each do |empty|
