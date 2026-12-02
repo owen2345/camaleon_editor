@@ -2784,6 +2784,31 @@ jQuery(function(){
                     shown_copy.add(out + written[0] + written[1]);
                     return out + written[0] + written[1];
                 });
+                // written_before gives the copy before a place as it was written, from the last safe place
+                // before it. safe_places gives those places of the copy in their order.
+                var safe_places = null;
+                var safe_before = function(place){
+                    if(!safe_places){
+                        safe_places = [0];
+                        for(var from = 0, next = windows ? copy.indexOf(">", WINDOW) : -1, tries = 0; next !== -1; next = copy.indexOf(">", next + (tries % 4 ? 1 : WINDOW))){
+                            if(!safe_after(as_code_written(copy.slice(from, next + 1)), probe)){
+                                tries++;
+                                continue;
+                            }
+                            tries = 0;
+                            from = next + 1;
+                            safe_places.push(from);
+                        }
+                    }
+                    var low = 0, high = safe_places.length - 1;
+                    while(low < high){
+                        var middle = (low + high + 1) >> 1;
+                        if(safe_places[middle] <= place) low = middle;
+                        else high = middle - 1;
+                    }
+                    return safe_places[low];
+                };
+                var written_before = function(place){ return as_code_written(copy.slice(safe_before(place), place)); };
                 // DOMParser reads the copy with each hidden comment as a comment of its marker.
                 //
                 // A match can hold the start of markup that a browser leaves open at the end of the
@@ -2797,6 +2822,9 @@ jQuery(function(){
                 // A later match can hold the ">" that ends that markup, with no ">" of the copy before
                 // it. That copy then has a ">" before the marker of that match. open_from gives the
                 // place in the copy after the match that left the markup open, or -1.
+                //
+                // The test of a match reads the copy from the last safe place before it. Otherwise each
+                // such match reads the whole copy before it.
                 var open_from = -1;
                 var with_starts = copy.replace(markers.found, function(marker, letters, at){
                     var part = as_code_written(marker), tail = part.slice(part.lastIndexOf(">") + 1), start = tail.search(/<[!?\/]/);
@@ -2805,7 +2833,7 @@ jQuery(function(){
                     var ends = open_from !== -1 && copy.slice(open_from, at).indexOf(">") === -1 && part.indexOf(">") !== -1 ? ">" : "";
                     if(ends || (open_from !== -1 && copy.slice(open_from, at).indexOf(">") !== -1)) open_from = -1;
                     if(start === -1 && !lone) return ends + marker;
-                    var before = as_code_written(copy.slice(0, at));
+                    var before = written_before(at);
                     if(!ends && open_markup(before, probe)) return marker;
                     var open = open_markup(before + part + next, probe);
                     if(!open || open.comment) return ends + marker;
@@ -2929,31 +2957,6 @@ jQuery(function(){
                 // that it reads as text: a comment with no "<!--", an end tag or a doctype. It reads
                 // none in the text of a match.
                 //
-                // written_before gives the copy before a place as it was written, from the last safe place
-                // before it. safe_places gives those places of the copy in their order.
-                var safe_places = null;
-                var safe_before = function(place){
-                    if(!safe_places){
-                        safe_places = [0];
-                        for(var from = 0, next = windows ? copy.indexOf(">", WINDOW) : -1, tries = 0; next !== -1; next = copy.indexOf(">", next + (tries % 4 ? 1 : WINDOW))){
-                            if(!safe_after(as_code_written(copy.slice(from, next + 1)), probe)){
-                                tries++;
-                                continue;
-                            }
-                            tries = 0;
-                            from = next + 1;
-                            safe_places.push(from);
-                        }
-                    }
-                    var low = 0, high = safe_places.length - 1;
-                    while(low < high){
-                        var middle = (low + high + 1) >> 1;
-                        if(safe_places[middle] <= place) low = middle;
-                        else high = middle - 1;
-                    }
-                    return safe_places[low];
-                };
-                var written_before = function(place){ return as_code_written(copy.slice(safe_before(place), place)); };
                 // The place in the copy of a place in the text of written_before, or -1 for a place in a
                 // match or in the text of a protect comment. With at_match, a place in a match gives the
                 // place of that match.

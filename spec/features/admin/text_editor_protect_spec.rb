@@ -680,6 +680,27 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
+    # A match can hold the start of markup, for example a "</". For each such match, DOMParser
+    # reads the copy before it. That read takes only the text after the last safe place. Otherwise
+    # the time of a write grows with the square of the content, and this write takes many seconds.
+    it 'writes a long content with many matches that hold the start of markup in a short time' do
+      set_up_text_editors(%w[starts], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/\\{\\{[\\s\\S]*?\\}\\}/g]})
+      JS
+      content = '<p>a {{ "</" }} b</p>' * 4000
+
+      read, milliseconds = page.evaluate_script(<<~JS, content)
+        (function(markup){
+          var editor = tinymce.get('starts'), start = performance.now();
+          editor.setContent(markup);
+          return [editor.getContent(), performance.now() - start];
+        })(arguments[0])
+      JS
+
+      expect(read.delete("\n")).to eq(content)
+      expect(milliseconds).to be < 10_000
+    end
+
     # A doctype of the editor with a match is a protected part. It can lie in an end tag, before or
     # after a "<!--" of that end tag. The protected part of the end tag then takes its place. Such a
     # doctype can also hold the ">" that ends the end tag.
