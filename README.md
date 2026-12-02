@@ -134,7 +134,7 @@ page that loads the grid editor, a match also comes back in these places:
   with a `>`. Such an end tag with an open quoted attribute value comes back with that quote and a
   `>`. A processing instruction that the editor reads stays as the next item says.
 - In a processing instruction, as it was written, with the whole processing instruction. The editor
-    reads a processing instruction from `<?` and a name to the next `?>` or `/>`.
+  reads a processing instruction from `<?` and a name to the next `?>` or `/>`.
 - In a doctype, as it was written, with the whole doctype. The editor reads a doctype from
   `<!DOCTYPE` in capital letters to the next `>`, and drops it. A browser ends that doctype at
   the first `>` of the content, also in a match. A doctype that nothing ends comes back with a
