@@ -2764,7 +2764,30 @@ jQuery(function(){
                     return out + written[0] + written[1];
                 });
                 // DOMParser reads the copy with each hidden comment as a comment of its marker.
-                var texts = browser_comments(with_comment_ends(copy)).filter(function(text){ return text.search(markers.found) !== -1; });
+                //
+                // A match can hold the start of markup that a browser leaves open at the end of the
+                // match: a comment with no "<!--", or a processing instruction. The marker hides that
+                // start. DOMParser then reads the copy after it as content, and a "<!--" of that markup
+                // as the start of a comment. For this reason, a second read takes a copy with that
+                // start after the marker. Its comments count first: the first read can find a comment
+                // in that markup with the text of a later comment. A match can also hold only the "<"
+                // or the "</" of that start, so the test reads the two characters after the match too.
+                var with_starts = copy.replace(markers.found, function(marker, letters, at){
+                    var part = as_code_written(marker), tail = part.slice(part.lastIndexOf(">") + 1), start = tail.search(/<[!?\/]/);
+                    var next = copy.substr(at + marker.length, 2).split(">")[0], rest = copy.substr(at + marker.length, 3);
+                    var lone = start === -1 && tail.slice(-1) === "<" && /^[!?\/]/.test(next) && rest !== "!--";
+                    if(start === -1 && !lone) return marker;
+                    var before = as_code_written(copy.slice(0, at));
+                    if(open_markup(before, probe)) return marker;
+                    var open = open_markup(before + part + next, probe);
+                    return open && !open.comment ? marker + (lone ? "<" : tail.slice(start)) : marker;
+                });
+                var with_marker = function(text){ return text.search(markers.found) !== -1; };
+                var texts = browser_comments(with_comment_ends(copy)).filter(with_marker);
+                if(with_starts !== copy){
+                    var shown_texts = browser_comments(with_comment_ends(with_starts)).filter(with_marker);
+                    texts = shown_texts.concat(texts.filter(function(text){ return shown_texts.indexOf(text) === -1; }));
+                }
                 if(!texts.length && !whole.length && !ends.length && !/<!---?>/.test(copy) && !COMMENT_START_IN_MARKUP.test(copy) && !COMMENT_START_AFTER_QUOTE.test(copy) && copy.indexOf("<!DOCTYPE") === -1) return;
                 // The number of comments of each text in the content.
                 var in_content = Object.create(null), found = [];

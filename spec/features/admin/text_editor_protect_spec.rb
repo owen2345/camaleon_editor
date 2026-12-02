@@ -1144,6 +1144,17 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       end
     end
 
+    # The copy hides the start of markup that a match holds, and DOMParser then reads a "<!--" of
+    # that markup as the start of a comment. A second read of the copy shows that start.
+    it 'gives back a comment with a match after markup with a "<!--" whose start a match holds' do
+      set_up_text_editors(%w[ends], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<[!?\\/]/g, /<%[\\s\\S]*?%>/g]})
+      JS
+      content = '<p>a @@b<!x <!-- > c</p><!-- n <% y %> --><p>d</p>'
+
+      expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
+    end
+
     # A browser reads the text from "<?" to the next ">" as one comment. A "<!--" in that text starts
     # no comment.
     context 'with a match that holds a "<!--" after "<?"' do
