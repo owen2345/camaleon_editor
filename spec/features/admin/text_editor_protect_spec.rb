@@ -579,7 +579,16 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       '<p>a </x <!-- <% a --> b %> c</p><p>d</p>',
       '<p>a </x <!-- > b <% y %> c</p><p>d</p>',
       '<p>a </x k="<!-- >" r> b</p><!-- n <% y %> --><p>c</p>',
-      '<p>a </x k="<% y > " r> <!-- z %> --> b</p><p>c</p>'
+      '<p>a </x k="<% y > " r> <!-- z %> --> b</p><p>c</p>',
+      # The editor reads a doctype from "<!DOCTYPE" to the next ">", and drops it. It gets a match
+      # as a protect comment, and the ">" of that comment ends the doctype. A browser ends the
+      # doctype at the first ">" of the content, also in a match.
+      '<p>a <!DOCTYPE <% y > w %> b</p>',
+      '<p>a <!DOCTYPE <% y > %> <!-- n <% z %> --> b</p><p>c</p>',
+      '<p>a</p><!DOCTYPE <% z %>',
+      # A browser reads no doctype in a comment or in raw text, and the editor reads none there.
+      '<p>a <!-- <!DOCTYPE <% z %> > --> b</p>',
+      '<script><!DOCTYPE <% z %> ></script><p>a</p>'
     ].each do |content|
       it "gives back #{content} as it was written" do
         expect(through_the_text_editor(content).delete("\n")).to eq(content)
@@ -625,6 +634,24 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         content = "<p>a #{start} <% y > <!-- z %> --> b</p><p>c</p>"
 
         expect(through_the_text_editor(content).delete("\n")).to eq(content)
+      end
+    end
+
+    # A match in a doctype of the editor comes back with the whole doctype. The editor reads the
+    # start of a comment with no "<!--" as text, and a doctype after it. A doctype that nothing
+    # ends gets a ">".
+    {
+      '<p>a <!DOCTYPE [w] html> b</p>' => '<p>a <!DOCTYPE [w] html> b</p>',
+      '<p>a <!DOCTYPE b <!DOCTYPE [w] > c</p>' => '<p>a <!DOCTYPE b <!DOCTYPE [w] > c</p>',
+      '<p>a <!x <!DOCTYPE [w] > b</p>' => '<p>a &lt;!x <!DOCTYPE [w] > b</p>',
+      '<p>a</p><!DOCTYPE [w]' => '<p>a</p><!DOCTYPE [w]>'
+    }.each do |content, read|
+      it "gives back the doctype with a match of #{content}" do
+        set_up_text_editors(%w[both], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /\\[\\w+\\]/g]})
+        JS
+
+        expect(through_the_text_editor(content, id: 'both').delete("\n")).to eq(read)
       end
     end
 

@@ -2622,7 +2622,7 @@ jQuery(function(){
                 });
                 // DOMParser reads the copy with each hidden comment as a comment of its marker.
                 var texts = browser_comments(with_comment_ends(copy)).filter(function(text){ return text.search(markers.found) !== -1; });
-                if(!texts.length && !whole.length && !ends.length && !/<!---?>/.test(copy) && !COMMENT_START_IN_MARKUP.test(copy)) return;
+                if(!texts.length && !whole.length && !ends.length && !/<!---?>/.test(copy) && !COMMENT_START_IN_MARKUP.test(copy) && copy.indexOf("<!DOCTYPE") === -1) return;
                 // The number of comments of each text in the content.
                 var in_content = Object.create(null), found = [];
                 tinymce.each(browser_comments(has_code ? as_code_written(copy) : e.content), function(text){ in_content[text] = (in_content[text] || 0) + 1; });
@@ -2700,6 +2700,32 @@ jQuery(function(){
                         });
                     }
                 });
+                // The parser of the editor reads a doctype from "<!DOCTYPE" in capital letters to the
+                // next ">", and drops it. The editor gets each match as a protect comment, so the ">" of
+                // the first match ends that doctype, and the match is lost with it. A browser makes no
+                // node of a doctype in the content, and it ends that doctype at the first ">" of the
+                // content, also in a match or in the text of a protect comment. Thus a doctype with a
+                // match is a protected part, from its start to that ">". When a match holds that ">",
+                // the part goes on to the end of the match. A doctype that nothing ends goes on to the
+                // end of the content, and the part gives it a ">".
+                //
+                // The editor reads that doctype where a browser reads markup. It also reads it in markup
+                // that it reads as text: a comment with no "<!--", an end tag or a doctype.
+                var probe = sentinels.marker_for([], ""), doctype_end = new RegExp(">|" + either.source, "g");
+                copy.replace(/<!DOCTYPE/g, function(doctype, start){
+                    var end = -1, with_match = false;
+                    doctype_end.lastIndex = start;
+                    for(var ended = doctype_end.exec(copy); ended && end === -1; ended = doctype_end.exec(copy)){
+                        with_match = with_match || markers.at_start(ended[0]) !== null;
+                        if(as_code_written(ended[0]).indexOf(">") !== -1) end = ended.index + ended[0].length;
+                    }
+                    var stop = end === -1 ? copy.length : rest_ends[end] === undefined ? end : rest_ends[end];
+                    if(!with_match && (end === -1 || stop === end)) return doctype;
+                    var text_before = as_code_written(copy.slice(0, start)), open_before = open_markup(text_before, probe);
+                    if(open_before ? open_before.comment : !markup_read_after(text_before, probe) && open_tag(text_before, probe) === -1) return doctype;
+                    found.push({start: start, end: stop, rest: end === -1 ? ">" : "", comments: [[start, end === -1 ? stop : end]]});
+                    return doctype;
+                });
                 // The protected parts in the order of the copy. Two parts can hold the same text of the
                 // copy, for example a comment and that comment with the match after its end. They
                 // become one part.
@@ -2760,7 +2786,7 @@ jQuery(function(){
                     from = part.end;
                 });
                 hidden_parts += copy.slice(from);
-                var begun = [], follows = new RegExp(PART + "|" + either.source), probe = sentinels.marker_for([], "");
+                var begun = [], follows = new RegExp(PART + "|" + either.source);
                 var end_or_part = new RegExp("[>" + PART + FILLER + "]|" + hidden.found.source, "g");
                 hidden_parts.replace(/<!--(-?>)?/g, function(comment, ended, place){
                     begun.push([place, place + comment.length, !!ended]);
