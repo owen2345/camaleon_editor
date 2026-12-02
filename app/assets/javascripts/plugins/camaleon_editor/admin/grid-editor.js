@@ -2793,8 +2793,10 @@ jQuery(function(){
                 // rest_starts gives the start of that match there.
                 //
                 // The copy shows the text of such a match before its rest. The editor gets the whole
-                // match as one comment, so it reads no markup in that text. Thus no protected part
-                // starts there. in_match_text says whether a place of the copy is in that text.
+                // match as one comment, so it reads no markup in that text. Thus the rules below start
+                // no protected part in that text, and a part that ends there goes on to the end of the
+                // match. in_match_text says whether a place of the copy is in that text. match_end
+                // gives the end of the match for a place in that text or at its end, else the place.
                 var rest_ends = Object.create(null), rest_starts = Object.create(null);
                 tinymce.each(ends, function(end){
                     var at = copy.indexOf(end.marker), to = at - end.length, stop = at + end.own;
@@ -2815,6 +2817,10 @@ jQuery(function(){
                 var in_match_text = function(place){
                     for(var rest in rest_starts) if(place >= rest_starts[rest] && place < Number(rest)) return true;
                     return false;
+                };
+                var match_end = function(place){
+                    for(var rest in rest_starts) if(place > rest_starts[rest] && place <= Number(rest)) return rest_ends[rest];
+                    return place;
                 };
                 // The parser of the editor reads a doctype from "<!DOCTYPE" in capital letters to the
                 // next ">", and drops it. The editor gets each match as a protect comment, so the ">" of
@@ -2877,7 +2883,7 @@ jQuery(function(){
                         with_match = with_match || markers.at_start(ended[0]) !== null;
                         if(as_code_written(ended[0]).indexOf(">") !== -1) end = ended.index + ended[0].length;
                     }
-                    var stop = end === -1 ? copy.length : rest_ends[end] === undefined ? end : rest_ends[end];
+                    var stop = end === -1 ? copy.length : match_end(end);
                     if(!with_match && (end === -1 || stop === end)) return doctype;
                     var text_before = written_before(start), open_before = open_markup(text_before, probe);
                     if(open_before ? open_before.comment : !markup_read_after(text_before, probe) && open_tag(text_before, probe) === -1) return doctype;
@@ -3026,8 +3032,8 @@ jQuery(function(){
                         }
                         if(!empty) end_of_markup = stop === -1 ? copy.length : after_place + stop + end_text.length;
                         if(!empty && stop === -1) part_rest = last_rest;
-                        part_end = rest_ends[end_of_markup] === undefined ? end_of_markup : rest_ends[end_of_markup];
-                    } else if(!(empty && open_there && open_there.comment && open_there.text === "")) continue;
+                        part_end = match_end(end_of_markup);
+                    } else if(!(empty && open_there && open_there.comment && open_there.text === "") || in_match_text(place)) continue;
                     if(tag){
                         kept = kept.filter(function(part){
                             if(part.start < part_start || part.start >= part_end) return true;

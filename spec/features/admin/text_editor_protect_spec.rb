@@ -1102,6 +1102,35 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
     end
 
+    # The first match hides the "<!" of a comment, so the copy shows the next match up to its "-->".
+    # The ">" before that "-->" ends the doctype or the end tag in the text of that match. The
+    # protected part then goes on to the end of the match.
+    {
+      '<p>@@b<!<!DOCTYPE y [w] <% a > b --> c %> d</p><p>e</p>' =>
+        '<p>@@b<!<!DOCTYPE y [w] <% a > b --> c %> d</p><p>e</p>',
+      '<p>@@b<! q </x y="<!-- [w] <% a > b --> c %> d" > e</p><p>f</p>' =>
+        '<p>@@b<! q </x y="<!-- [w] <% a > b --> c %> d" &gt; e</p><p>f</p>'
+    }.each do |content, read|
+      it "gives back the match that ends the markup of #{content} as it was written" do
+        set_up_text_editors(%w[ends], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<!/g, /<%[\\s\\S]*?%>/g, /\\[\\w+\\]/g]})
+        JS
+
+        expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(read)
+      end
+    end
+
+    # An empty comment in that text of a match is no protected part. The pattern of this match
+    # cannot read the character that takes the place of a part.
+    it 'gives back a match with an empty comment that ends a comment whose "<!" a match holds' do
+      set_up_text_editors(%w[ends], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<!/g, /\\{\\{[\\w >!<-]*\\}\\}/g]})
+      JS
+      content = '<p>@@b<!{{a > <!--> b --> c}} d</p><p>e</p>'
+
+      expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
+    end
+
     # A browser reads the text from "<?" to the next ">" as one comment. A "<!--" in that text starts
     # no comment.
     context 'with a match that holds a "<!--" after "<?"' do
