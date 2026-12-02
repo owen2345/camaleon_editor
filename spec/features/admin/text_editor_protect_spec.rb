@@ -1149,6 +1149,28 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       end
     end
 
+    # A later match can hold the ">" that ends markup whose start a match holds. The protected part
+    # ends at that match, and a comment after it comes back as it was written. A comment that
+    # nothing closes gets its end. A match can also hold the "<" of a start tag with a "<!--".
+    {
+      '<p>a @@b<!x <!-- n <% z > w %> c</p><p>d</p>' =>
+        '<p>a @@b<!x <!-- n <% z > w %> c</p><p>d</p>',
+      '<p>a @@b<?x <!-- n <% z %><!--?x </p><p><!-- k [w] --> b</p><p>c</p>' =>
+        '<p>a @@b<?x <!-- n <% z %><!--?x </p><p><!-- k [w] --> b</p><p>c</p>',
+      '<p>a @@b<!x <!-- n <% z %><!-- ><% z > w %><!-- n <% z %> b</p><p>c</p>' =>
+        '<p>a @@b<!x <!-- n <% z %><!-- ><% z > w %><!-- n <% z %> b</p><p>c</p>--></p>',
+      '<p>a @@b<x <!-- n [w] > c</p><p>d</p>' =>
+        '<p>a @@b<x <!-- n [w] > c</p><p>d</p>'
+    }.each do |content, read|
+      it "gives back the markup whose start a match holds of #{content}" do
+        set_up_text_editors(%w[ends], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<[!?\\/]?/g, /<%[\\s\\S]*?%>/g, /\\[\\w+\\]/g]})
+        JS
+
+        expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(read)
+      end
+    end
+
     # A match with a "<!--" that is code leaves a comment open for a browser. Markup in that comment
     # needs no end, so it comes back with no ">".
     ['</x <!-- [w]', '</x y="<!-- [w]', '<!x <!-- [w]', '<!DOCTYPE [w]'].each do |markup|

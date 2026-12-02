@@ -2381,7 +2381,8 @@ jQuery(function(){
             // The place in the text after the end tag or the doctype that starts the text, or -1 when
             // the text does not end that markup. A doctype ends at the first ">". An end tag ends at
             // the first ">" that is in no quoted attribute value. A quote starts such a value only
-            // after the "=" of an attribute, as the HTML standard says.
+            // after the "=" of an attribute, as the HTML standard says. A start tag ends as an end
+            // tag does.
             //
             // state gives the place in the end tag: the tag name (T), before an attribute name (B), an
             // attribute name (A), after an attribute name (F), before an attribute value (V), or an
@@ -2389,7 +2390,7 @@ jQuery(function(){
             var markup_end = function(text){
                 if(text.charAt(1) === "!") return text.indexOf(">") + 1 || -1;
                 var state = "T", quote = "";
-                for(var i = 2; i < text.length; i++){
+                for(var i = text.charAt(1) === "/" ? 2 : 1; i < text.length; i++){
                     var character = text.charAt(i);
                     if(quote){
                         if(character !== quote) continue;
@@ -2792,15 +2793,24 @@ jQuery(function(){
                 // start after the marker. Its comments count first: the first read can find a comment
                 // in that markup with the text of a later comment. A match can also hold only the "<"
                 // or the "</" of that start, so the test reads the two characters after the match too.
+                //
+                // A later match can hold the ">" that ends that markup, with no ">" of the copy before
+                // it. That copy then has a ">" before the marker of that match. open_from gives the
+                // place in the copy after the match that left the markup open, or -1.
+                var open_from = -1;
                 var with_starts = copy.replace(markers.found, function(marker, letters, at){
                     var part = as_code_written(marker), tail = part.slice(part.lastIndexOf(">") + 1), start = tail.search(/<[!?\/]/);
                     var next = copy.substr(at + marker.length, 2).split(">")[0], rest = copy.substr(at + marker.length, 3);
                     var lone = start === -1 && tail.slice(-1) === "<" && /^[!?\/]/.test(next) && rest !== "!--";
-                    if(start === -1 && !lone) return marker;
+                    var ends = open_from !== -1 && copy.slice(open_from, at).indexOf(">") === -1 && part.indexOf(">") !== -1 ? ">" : "";
+                    if(ends || (open_from !== -1 && copy.slice(open_from, at).indexOf(">") !== -1)) open_from = -1;
+                    if(start === -1 && !lone) return ends + marker;
                     var before = as_code_written(copy.slice(0, at));
-                    if(open_markup(before, probe)) return marker;
+                    if(!ends && open_markup(before, probe)) return marker;
                     var open = open_markup(before + part + next, probe);
-                    return open && !open.comment ? marker + (lone ? "<" : tail.slice(start)) : marker;
+                    if(!open || open.comment) return ends + marker;
+                    open_from = at + marker.length;
+                    return ends + marker + (lone ? "<" : tail.slice(start));
                 });
                 var with_marker = function(text){ return text.search(markers.found) !== -1; };
                 var texts = browser_comments(with_comment_ends(copy)).filter(with_marker);
@@ -3040,7 +3050,7 @@ jQuery(function(){
                 });
                 hidden_parts += copy.slice(from);
                 var begun = [], follows = new RegExp(PART + "|" + either.source);
-                var end_or_part = new RegExp("[>" + PART + FILLER + "]|" + hidden.found.source, "g");
+                var end_or_part = new RegExp("[>" + PART + FILLER + "]|" + hidden.found.source + "|" + markers.found.source, "g");
                 hidden_parts.replace(/<!--(-?>)?/g, function(comment, ended, place){
                     begun.push([place, place + comment.length, !!ended]);
                     return comment;
@@ -3071,11 +3081,22 @@ jQuery(function(){
                     // does not end an end tag, so that tag can start before the last ">". The copy must
                     // show the start of that markup, or a match must hold it.
                     //
+                    // A match can also hold the "<" of a start tag. The editor then reads no tag there,
+                    // and starts a comment at a "<!--" in that tag, as in an end tag. Thus that tag is a
+                    // protected part too, from that match. A start tag that nothing ends gets no ">": a
+                    // browser drops it.
+                    //
                     // A protected part can lie in that markup, for example a doctype of the editor. That
                     // part can hold the ">" that ends the markup. Otherwise the search for that ">" goes
                     // on after the part. The part of the markup takes the place of each such part.
                     var tag_number = open_there ? -1 : open_tag(text_there, probe);
                     var tag_at = tag_number === -1 ? -1 : copy_place(place, tag_starts(text_there)[tag_number], true);
+                    var start_tag = false;
+                    if(!open_there && tag_number === -1){
+                        var tail_from = text_there.lastIndexOf(">") + 1, in_tail = text_there.slice(tail_from).search(/<[a-z]/i);
+                        start_tag = in_tail !== -1 && copy_place(place, tail_from + in_tail) === -1 && markup_read_after(text_there.slice(0, tail_from + in_tail), probe);
+                        if(start_tag) tag_at = copy_place(place, tail_from + in_tail, true);
+                    }
                     var tag = tag_at !== -1 && !kept.some(function(part){ return part.start < tag_at && part.end > tag_at; });
                     if(!tag && markup === -1 && !empty) continue;
                     var ends_tag = function(to, rest){ return !tag || markup_read_after(written_before(to) + rest, probe); };
@@ -3100,6 +3121,18 @@ jQuery(function(){
                                 end_or_part.lastIndex = part_stop - after_place;
                                 if(!ends_tag(part_stop, "")) continue;
                                 stop = part_stop - after_place;
+                                break;
+                            }
+                            // A match can hold the ">" that ends the markup, with no part of it in the
+                            // copy. The part then goes on to the end of that match.
+                            if(markers.at_start(ended[0]) !== null){
+                                var held = as_code_written(ended[0]), ends_in = false;
+                                for(var k = held.indexOf(">"); k !== -1 && !ends_in; k = held.indexOf(">", k + 1)){
+                                    ends_in = !tag || markup_read_after(written_before(after_place + ended.index) + held.slice(0, k + 1), probe);
+                                }
+                                if(!ends_in) continue;
+                                stop = ended.index;
+                                end_text = ended[0];
                                 break;
                             }
                             if(!in_part && ended[0] !== ">" && with_comment_ends(ended[0]) === ended[0]) continue;
@@ -3128,7 +3161,7 @@ jQuery(function(){
                             continue;
                         }
                         if(!empty) end_of_markup = stop === -1 ? copy.length : after_place + stop + end_text.length;
-                        if(!empty && stop === -1 && !in_browser_comment(part_start)) part_rest = last_rest;
+                        if(!empty && stop === -1 && !start_tag && !in_browser_comment(part_start)) part_rest = last_rest;
                         part_end = match_end(end_of_markup);
                     } else if(!(empty && open_there && open_there.comment && open_there.text === "") || in_match_text(place)) continue;
                     if(tag){
