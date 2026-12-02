@@ -167,8 +167,8 @@ Limits:
   setting, and gives back its match. In a match, that text comes back as it was written. A match
   that holds such a comment gets the match of that comment only at an undo. In a comment of the
   content, that text is a part of the comment, and its `-->` ends the comment. There it comes back
-  as it was written when the editor reads the comment, or when the comment holds a match. This does
-  not apply when a match holds the `<!--` of that comment, or a part of it.
+  as it was written when the editor reads the comment, or when the comment holds a match. That text
+  also ends a comment that starts in a match, when no other `<` of the content comes before it.
 - A style change in the editor, for example an alignment, loses a match in that style attribute.
 - With `media_filter_html: true`, the media plugin writes each style attribute of media content
   again. A match that is a whole declaration then comes back as the escaped comment, and a match

@@ -2472,11 +2472,21 @@ jQuery(function(){
                         // A "<!--" can start with the "<!" of the content, and end with the first
                         // characters of the match. That comment starts in the content, so it needs no
                         // such end. A "<" alone starts no markup, so there the match needs that end.
+                        //
+                        // The text of a protect comment in the content also ends the comment, as its
+                        // "-->" does. The copy has a hidden marker in the place of that text. That
+                        // text is no tag, so its "<" does not count.
                         var plain_after = masked(in_comment) + next + markers.as_written(later, parts, masked).slice(from_follower);
                         var ended = /--!?>/.exec(content_after);
                         var ends_it = ended && plain_after.slice(ended.index, ended.index + ended[0].length) === ended[0];
+                        var hidden_end = -1;
+                        plain_after.slice(0, ended ? ended.index : plain_after.length).replace(hidden.found, function(in_text, letters, place){
+                            if(hidden_end === -1 && with_comment_ends(in_text) !== in_text) hidden_end = place;
+                            return in_text;
+                        });
+                        var end_at = hidden_end !== -1 ? hidden_end : ends_it ? ended.index : -1;
                         var from_content = joined && start === 0 && first.length > 1;
-                        if(!from_content && (!ends_it || plain_after.slice(0, ended.index).indexOf("<") !== -1)){
+                        if(!from_content && (end_at === -1 || plain_after.slice(0, end_at).indexOf("<") !== -1)){
                             code[marker] = Math.max(start - (text.length - part.length), 0);
                             code[own] = own_length - part.length + code[marker];
                             has_code = true;
@@ -2523,9 +2533,6 @@ jQuery(function(){
                     // A comment that starts at the "<!--" of a match: the protected part starts with
                     // the match.
                     var head = heads[text.match(markers.found)[0]];
-                    // A comment that starts in a match needs its end before the next "<" of the
-                    // content, and a hidden comment starts with a "<".
-                    if(head && by_hidden) return;
                     if(head && text.search(markers.found) === 0) comment.start -= head.length;
                     in_content[data]--;
                     found.push(comment);

@@ -647,6 +647,47 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(answer.delete("\n")).to eq('<p>a &lt;!--[x] <strong>y</strong> --&gt; b</p><p>c</p>')
     end
 
+    # The text of a protect comment in the content can end a comment that starts in a match, as its
+    # "-->" does. The "<" of that text is no "<" of the content.
+    it 'gives back a comment that starts in a match and that a protect comment text ends as it was written' do
+      content = '<p>a <% x <!-- y %> z <!--mce:protected %3C%25%20x%20%25%3E--> b</p><p>c</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    # A tag of the content before that text makes the match code, as a tag before a "-->" does.
+    it 'keeps the tag before a protect comment text after a match that holds a "<!--"' do
+      content = '<p>a <% x <!-- y %> <strong>z</strong> <!--mce:protected %3C%25%20x%20%25%3E--> b</p><p>c</p>'
+
+      expect(through_the_text_editor(content).delete("\n"))
+        .to eq('<p>a <% x <!-- y %> <strong>z</strong> <% x %> b</p><p>c</p>')
+    end
+
+    ['!--', '--', '-'].each do |piece|
+      it "gives back a comment whose \"<!--\" ends with the \"#{piece}\" of a match and that such a text ends" do
+        set_up_text_editors(%w[pieces],
+                            "cama_get_tinymce_settings({selector: selector, protect: [/#{piece}\\[\\w+\\]/g]})")
+        content = '<p>a <!--[x] y <!--mce:protected %3C%25%20x%20%25%3E--> b</p><p>c</p>'
+
+        expect(through_the_text_editor(content, id: 'pieces').delete("\n")).to eq(content)
+      end
+    end
+
+    # With the "<!" in the content, the comment starts in the content, and can hold a tag.
+    it 'gives back a comment with a tag whose "<!--" ends in a match and that a protect comment text ends' do
+      set_up_text_editors(%w[pieces], 'cama_get_tinymce_settings({selector: selector, protect: [/--\\[\\w+\\]/g]})')
+      content = '<p>a <!--[x] <strong>y</strong> <!--mce:protected %3C%25%20x%20%25%3E--> b</p><p>c</p>'
+
+      expect(through_the_text_editor(content, id: 'pieces').delete("\n")).to eq(content)
+    end
+
+    it 'gives back a comment whose "<!--" starts at the end of a match and that a protect comment text ends' do
+      set_up_text_editors(%w[pieces], 'cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+</g]})')
+      content = '<p>x @@a<!-- n <!--mce:protected %3C%25%20x%20%25%3E--> y</p><p>c</p>'
+
+      expect(through_the_text_editor(content, id: 'pieces').delete("\n")).to eq(content)
+    end
+
     it 'gives back a comment that starts before a match and ends in it as it was written' do
       set_up_text_editors(%w[pieces], 'cama_get_tinymce_settings({selector: selector, protect: [/--\\[\\w+\\] -->/g]})')
       content = '<p>a <!--[x] --> b</p><p>c</p>'
