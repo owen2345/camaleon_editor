@@ -774,6 +774,14 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(answer.delete("\n")).to eq('<p>x &lt;<!--[a] y --></p><p>c</p>')
     end
 
+    # The form of the protect comment with "&lt;" and "&gt;" is text for a browser, also after a "<".
+    # Thus the comment after that text is a comment.
+    it 'gives back a comment with a match after a "<" and a protect comment text with "&lt;" as it was written' do
+      answer = through_the_text_editor('<p>a <&lt;!--mce:protected %3C--&gt; <!-- n <% y %> --> b</p><p>c</p>')
+
+      expect(answer.delete("\n")).to eq('<p>a &lt;&lt;!--mce:protected %3C--&gt; <!-- n <% y %> --> b</p><p>c</p>')
+    end
+
     # Two matches can share a "<!--". The protected part starts with the first match.
     [['<', '!--'], ['<!', '--'], ['<!-', '-']].each do |first, second|
       it "gives back a comment whose \"<!--\" is the \"#{first}\" of a match and the \"#{second}\" of the next match" do

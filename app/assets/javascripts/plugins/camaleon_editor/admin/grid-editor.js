@@ -2207,8 +2207,10 @@ jQuery(function(){
             };
             // The copy also hides each comment of the protect setting, for example after an undo. Such a
             // comment holds a match, but it is no comment of the content. A pattern cannot match in such
-            // a comment, as in matches_protected_once.
-            var markers = match_markers("protectedcomment", true), hidden = match_markers("protectedcommenthidden");
+            // a comment, as in matches_protected_once. Each form of that comment starts with no letter,
+            // so its marker starts with "0". Thus DOMParser reads a "<" before it as text, as a browser
+            // reads a "<" before that comment.
+            var markers = match_markers("protectedcomment", true), hidden = match_markers("protectedcommenthidden", true);
             var sentinels = match_markers("protectedcommenttagend");
             var either = new RegExp(markers.found.source + "|" + hidden.found.source);
             // The "<!--" and the hidden marker that end the text of a comment.
