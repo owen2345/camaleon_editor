@@ -2315,6 +2315,11 @@ jQuery(function(){
                 var start = tail.substr(at, 4);
                 return "<!--".indexOf(start) === 0 ? start : MARKUP;
             };
+            // A "<!--" after a "<!", a "<?" or a "</", with no ">" between them. A browser can read
+            // that "<!--" as text of the markup that starts there.
+            var COMMENT_START_IN_MARKUP = /<[!?\/][^>]*<!--/;
+            // A processing instruction at the start of a text, as the parser of the editor reads it.
+            var INSTRUCTION_OF_EDITOR = /^<\?[^\s\/<>]+[\s\S]*?[?\/]>/;
             // The comment that a browser leaves open at the end of the text, or null. DOMParser reads
             // the text with only the marker after it. Thus a comment with no "<!--" is a comment here
             // too, and a processing instruction is none: a browser drops one that nothing ends.
@@ -2324,11 +2329,6 @@ jQuery(function(){
                     if(texts[i].slice(-marker.length) === marker) return {text: texts[i].slice(0, -marker.length), comment: true};
                 }
                 return null;
-            };
-            // The text of the comment that a browser leaves open at the end of the text, or null.
-            var open_text = function(text, marker){
-                var open = open_markup(text, marker);
-                return open && open.comment ? open.text : null;
             };
             // The "!" and "-" characters at the end of the part, or "". Those characters count only
             // when the text after the part goes on to a ">", as in the end of a comment.
@@ -2593,7 +2593,7 @@ jQuery(function(){
                 });
                 // DOMParser reads the copy with each hidden comment as a comment of its marker.
                 var texts = browser_comments(with_comment_ends(copy)).filter(function(text){ return text.search(markers.found) !== -1; });
-                if(!texts.length && !whole.length && !ends.length && !/<!---?>/.test(copy)) return;
+                if(!texts.length && !whole.length && !ends.length && !/<!---?>/.test(copy) && !COMMENT_START_IN_MARKUP.test(copy)) return;
                 // The number of comments of each text in the content.
                 var in_content = Object.create(null), found = [];
                 tinymce.each(browser_comments(has_code ? as_code_written(copy) : e.content), function(text){ in_content[text] = (in_content[text] || 0) + 1; });
@@ -2647,8 +2647,12 @@ jQuery(function(){
                 // browser also reads a comment with no "<!--", for example from "<!x" to the next ">".
                 // A protected part that starts in the rest of the match then starts at the end of the
                 // comment. Otherwise the editor writes that end as text, for example ">" as "&gt;".
+                //
+                // rest_ends gives the end of each such match, at the place of its rest in the copy.
+                var rest_ends = Object.create(null);
                 tinymce.each(ends, function(end){
                     var at = copy.indexOf(end.marker), to = at - end.length, stop = at + end.own;
+                    rest_ends[at] = stop;
                     var start = end.text === null ? -1 : started(copy.slice(0, to), end.text);
                     if(start !== -1){
                         var head = heads[markers.at_start(copy.slice(start + 4))];
@@ -2682,27 +2686,78 @@ jQuery(function(){
                 // marker or a protected part follows it before the next end of a comment. It counts
                 // only where a browser starts a comment.
                 //
+                // A browser can also read a "<!--" as text of other markup: a comment with no "<!--"
+                // at its start, for example from "<!x", or a processing instruction. That markup ends
+                // at the next ">". The parser of the editor starts a comment at that "<!--" too. Thus
+                // the whole markup is a protected part, on the same condition. DOMParser says
+                // whether such markup is open at the "<!--". The markup starts at the first "<!",
+                // "<?" or "</" after the last ">" and the last protected part before that "<!--". A
+                // match can hide a ">" there, and the part then starts too early. That does no harm:
+                // the part comes back as it was written, and it holds no tag.
+                //
+                // A match can hold the ">" that ends the markup, and the copy then shows the match up
+                // to that ">". The part goes on to the end of that match, as for a comment that ends
+                // in a match. Otherwise the part cuts the match, and the editor gets its rest as text.
+                // A protected part can also start before that ">", for example at that match. The
+                // markup then becomes the start of that part. Markup that nothing ends goes on to the
+                // end of the content, and the part gives it a ">". Otherwise a browser reads the
+                // content after it in the editor as part of that markup.
+                //
+                // The editor reads a processing instruction from "<?" and a name to the next "?>" or
+                // "/>", and it starts no comment there. Such markup stays as it is: tag_ends_given_back
+                // read that processing instruction, and left its end beside a marker.
+                //
                 // The search reads a copy where a filler hides each protected part: its first
-                // character shows the start of a part. It goes from the last empty comment to the
-                // first, because an empty comment that becomes a part counts for the one before it.
+                // character shows the start of a part. It goes from the last "<!--" to the first,
+                // because a "<!--" that becomes a part counts for the one before it.
                 var hidden_parts = "", from = 0, PART = String.fromCharCode(1), FILLER = String.fromCharCode(2);
                 tinymce.each(kept, function(part){
                     hidden_parts += copy.slice(from, part.start) + PART + new Array(part.end - part.start).join(FILLER);
                     from = part.end;
                 });
                 hidden_parts += copy.slice(from);
-                var empties = [], follows = new RegExp(PART + "|" + either.source), probe = sentinels.marker_for([], "");
-                hidden_parts.replace(/<!---?>/g, function(empty, start){
-                    empties.push([start, start + empty.length]);
-                    return empty;
+                var begun = [], follows = new RegExp(PART + "|" + either.source), probe = sentinels.marker_for([], "");
+                var end_or_part = new RegExp("[>" + PART + FILLER + "]");
+                hidden_parts.replace(/<!--(-?>)?/g, function(comment, ended, place){
+                    begun.push([place, place + comment.length, !!ended]);
+                    return comment;
                 });
-                for(var last = empties.length - 1; last >= 0; last--){
-                    var empty = empties[last], after_it = hidden_parts.slice(empty[1]);
+                for(var last = begun.length - 1; last >= 0; last--){
+                    var place = begun[last][0], after_place = begun[last][1], empty = begun[last][2];
+                    // The part of a later "<!--" can hold this one.
+                    if(hidden_parts.substr(place, 4) !== "<!--") continue;
+                    // The text where other markup can start.
+                    var gap = hidden_parts.slice(hidden_parts.lastIndexOf(">", place) + 1, place);
+                    gap = gap.slice(Math.max(gap.lastIndexOf(PART), gap.lastIndexOf(FILLER)) + 1);
+                    var markup = gap.search(/<[!?\/]/);
+                    if(markup === -1 && !empty) continue;
+                    var after_it = hidden_parts.slice(after_place);
                     var next = after_it.search(follows), closed = after_it.search(/--!?>/);
                     if(next === -1 || (closed !== -1 && closed < next)) continue;
-                    if(open_text(as_code_written(copy.slice(0, empty[0])) + "<!--", probe) !== "") continue;
-                    kept.push({start: empty[0], end: empty[1], rest: "", comments: [empty]});
-                    hidden_parts = hidden_parts.slice(0, empty[0]) + PART + new Array(empty[1] - empty[0]).join(FILLER) + after_it;
+                    var open_there = open_markup(as_code_written(copy.slice(0, place)) + "<!--", probe);
+                    var part_start = place, part_end = after_place;
+                    var markup_end = after_place, part_rest = "";
+                    if(open_there && !open_there.comment && markup !== -1){
+                        part_start = place - gap.length + markup;
+                        if(INSTRUCTION_OF_EDITOR.test(hidden_parts.slice(part_start))) continue;
+                        // The ">" of an empty comment ends the markup.
+                        var stop = empty ? -1 : after_it.search(end_or_part);
+                        if(!empty && stop !== -1 && after_it.charAt(stop) !== ">"){
+                            var later_start = after_place + stop, later_part = null;
+                            tinymce.each(kept, function(part){ if(part.start === later_start) later_part = part; });
+                            if(later_part){
+                                later_part.start = part_start;
+                                later_part.comments.push([part_start, later_start]);
+                                hidden_parts = hidden_parts.slice(0, part_start) + PART + new Array(later_start - part_start + 1).join(FILLER) + hidden_parts.slice(later_start + 1);
+                            }
+                            continue;
+                        }
+                        if(!empty) markup_end = stop === -1 ? copy.length : after_place + stop + 1;
+                        if(!empty && stop === -1) part_rest = ">";
+                        part_end = rest_ends[markup_end] === undefined ? markup_end : rest_ends[markup_end];
+                    } else if(!(empty && open_there && open_there.comment && open_there.text === "")) continue;
+                    kept.push({start: part_start, end: part_end, rest: part_rest, comments: [[part_start, markup_end]]});
+                    hidden_parts = hidden_parts.slice(0, part_start) + PART + new Array(part_end - part_start).join(FILLER) + hidden_parts.slice(part_end);
                 }
                 kept.sort(function(a, b){ return a.start - b.start; });
                 // A protected part writes the characters of its comments with encoded, and the text

@@ -526,6 +526,74 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
+    # A browser reads a "<!--" in a comment with no "<!--" at its start, and in the markup from "<?x",
+    # as text of that markup. The parser of the editor starts a comment at that "<!--", and reads it
+    # to the end of the comment of the match. Thus the whole markup is a protected part.
+    ['<!x', '<?x', '</ ', '<? '].each do |start|
+      it "gives back a \"<!--\" in the markup from \"#{start}\" before a comment with a match as it was written" do
+        content = "<p>a #{start} <!-- > b</p><!-- n <% y %> --><p>c</p>"
+
+        expect(through_the_text_editor(content).delete("\n")).to eq(content)
+      end
+    end
+
+    it 'gives back a "<!--" in a comment with no "<!--" at its start before a match as it was written' do
+      content = '<p>a <!x <!-- > b <% y %> c</p><p>d</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    # The protected part of the second markup also ends a comment for the parser of the editor.
+    it 'gives back a "<!--" in each of two comments with no "<!--" at their start as it was written' do
+      content = '<p>a <!x <!-- > b <!y <!--> c</p><!-- n <% y %> --><p>d</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    # The markup can hold a match before its "<!--". The protected part holds that match too.
+    it 'gives back a "<!--" after a match in a comment with no "<!--" at its start as it was written' do
+      set_up_text_editors(%w[both], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /\\[\\w+\\]/g]})
+      JS
+      content = '<p>a <!x [w] <!-- > b</p><!-- n <% y %> --><p>c</p>'
+
+      expect(through_the_text_editor(content, id: 'both').delete("\n")).to eq(content)
+    end
+
+    # A match can hold the ">" that ends the markup. The protected part goes on to the end of that
+    # match. A comment can also start in the rest of that match.
+    [
+      '<p>a <!x <!-- <% y > w %> b</p><p>c</p>',
+      '<p>a <?x<!-- n <% y > w %> b</p><p>c</p>',
+      '<p>a <!x <!-- <% y > <!-- z %> --> b</p><p>c</p>'
+    ].each do |content|
+      it "gives back #{content} as it was written" do
+        expect(through_the_text_editor(content).delete("\n")).to eq(content)
+      end
+    end
+
+    # Markup that nothing ends goes on to the end of the content. It comes back with a ">", as a
+    # comment that nothing closes comes back with an end.
+    it 'gives back a "<!--" and a match in a comment with no "<!--" at its start that nothing ends' do
+      set_up_text_editors(%w[both], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /\\[\\w+\\]/g]})
+      JS
+      answer = through_the_text_editor('<p>a</p><!x <!-- [w]', id: 'both')
+
+      expect(answer.delete("\n")).to eq('<p>a</p><!x <!-- [w]>')
+    end
+
+    # The editor reads a processing instruction from "<?" and a name to the next "?>" or "/>", and
+    # starts no comment in it. That processing instruction comes back as it did before.
+    it 'gives back a "<!--" in a processing instruction of the editor that ends in a match as it was written' do
+      set_up_text_editors(%w[both], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<\\?php[\\s\\S]*?\\?>/g, /<%[\\s\\S]*?%>/g]})
+      JS
+      content = '<p>k <?x<!-- n <?php a > b ?> c</p>'
+
+      expect(through_the_text_editor(content, id: 'both').delete("\n")).to eq(content)
+    end
+
     # The match holds the ">" or the "->" that ends the empty comment.
     ['>', '->'].each do |piece|
       it "gives back an empty comment that ends at the \"#{piece}\" at the start of a match as it was written" do
