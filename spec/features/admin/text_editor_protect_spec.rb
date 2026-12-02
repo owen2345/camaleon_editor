@@ -786,6 +786,25 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(answer.delete("\n")).to eq('<p>a<!-- note <% x %> --></p>')
     end
 
+    # Content can hold the text of a protect comment in a comment, for example after a save that broke
+    # that comment. The "-->" of that text ends the comment, as a browser reads it. The comment is then
+    # not open at a later match that holds "-->", and a later comment is a comment of its own.
+    context 'with the text of a protect comment in a comment before it' do
+      let(:broken) { '<p>a</p><!-- n <!--mce:protected %3C%25%20x%20%25%3E--><p>--&gt; b</p>' }
+
+      it 'gives back a match that holds "-->" as it was written, with the content after it' do
+        content = "#{broken}<p>c <% a --> b %> d</p><p>e</p>"
+
+        expect(through_the_text_editor(content).delete("\n")).to eq(content)
+      end
+
+      it 'gives back a comment with a match as it was written' do
+        content = "#{broken}<!-- k <% y %> --><p>e</p>"
+
+        expect(through_the_text_editor(content).delete("\n")).to eq(content)
+      end
+    end
+
     it 'gives back a comment with two parts and a comment that ends with "--!>" as they were written' do
       content = '<p>a</p><!-- <% x %> and <% y %> --><p>b</p><!-- <% z %> --!><p>c</p>'
 

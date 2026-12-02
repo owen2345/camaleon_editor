@@ -2346,11 +2346,19 @@ jQuery(function(){
                     return code[marker] === undefined ? part : part.slice(0, code[marker]) + " " + part.slice(code[marker] + 1);
                 };
                 var masked = function(part){ return part.replace(/[\s\S]/g, String.fromCharCode(1)); };
-                // The copy before a place, with each match as it was written. The places come in
-                // their order, so each call writes only the copy after the place of the call before.
+                // A text of the copy with each match and each hidden comment as it was written. A
+                // "<!--" that is code in a match starts no comment there.
+                var as_code_written = function(text){ return hidden.as_written(markers.as_written(text, parts, as_code), protect_comments); };
+                // The copy before a place, as it was written. The places come in their order, so
+                // each call writes only the copy after the place of the call before.
+                //
+                // The content can hold the text of a protect comment in a comment, for example
+                // after a save that broke that comment. The "-->" of that text ends the comment.
+                // A hidden comment as a marker hides that end from DOMParser, and the comment
+                // stays open.
                 var written_to = 0, written_copy = "";
                 var copy_before = function(at){
-                    written_copy += markers.as_written(copy.slice(written_to, at), parts, as_code);
+                    written_copy += as_code_written(copy.slice(written_to, at));
                     written_to = at;
                     return written_copy;
                 };
@@ -2450,11 +2458,15 @@ jQuery(function(){
                     if(closing !== null) ends.push({marker: markers.at_start(written[0]), text: open, length: closing.length, own: written[0].length});
                     return out + written[0] + written[1];
                 });
-                var texts = browser_comments(copy).filter(function(text){ return text.search(markers.found) !== -1; });
+                // DOMParser reads the copy with each hidden comment as a comment of its marker. Thus
+                // such a comment ends a comment of the content that holds it, as in the content.
+                // The form with "&lt;" is text for a browser, and stays a marker.
+                var with_comment_ends = hidden.as_written(copy, protect_comments, function(comment, marker){
+                    return comment.indexOf("<!--") === 0 ? "<!--" + marker + "-->" : marker;
+                });
+                var texts = browser_comments(with_comment_ends).filter(function(text){ return text.search(markers.found) !== -1; });
                 if(!texts.length && !whole.length && !ends.length && !/<!---?>/.test(copy)) return;
-                // The number of comments of each text in the content. A "<!--" that is code in a match
-                // starts no comment there.
-                var as_code_written = function(text){ return hidden.as_written(markers.as_written(text, parts, as_code), protect_comments); };
+                // The number of comments of each text in the content.
                 var in_content = Object.create(null), found = [];
                 tinymce.each(browser_comments(has_code ? as_code_written(copy) : e.content), function(text){ in_content[text] = (in_content[text] || 0) + 1; });
                 tinymce.each(texts, function(text){
@@ -2490,7 +2502,7 @@ jQuery(function(){
                 // the copy.
                 var started = function(before, text, written){
                     for(var s = before.lastIndexOf("<!--"); s !== -1; s = s > 0 ? before.lastIndexOf("<!--", s - 1) : -1){
-                        var read = as_read(written ? before.slice(s + 4) : markers.as_written(before.slice(s + 4), parts));
+                        var read = as_read(written ? before.slice(s + 4) : as_written(before.slice(s + 4)));
                         if(read.length > text.length) break;
                         if(read === text) return s;
                     }
@@ -2508,7 +2520,7 @@ jQuery(function(){
                     if(start !== -1){
                         var head = heads[markers.at_start(copy.slice(start + 4))];
                         found.push({start: head ? start - head.length : start, end: stop, rest: "", comments: [[start, at]]});
-                    } else if(started(markers.as_written(copy.slice(0, to), parts), end.text, true) !== -1){
+                    } else if(started(as_written(copy.slice(0, to)), end.text, true) !== -1){
                         tinymce.each(found, function(part){
                             if(part.start >= at && part.start < stop) part.start = to;
                         });
