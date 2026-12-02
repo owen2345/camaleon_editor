@@ -2861,15 +2861,16 @@ jQuery(function(){
                 };
                 var written_before = function(place){ return as_code_written(copy.slice(safe_before(place), place)); };
                 // The place in the copy of a place in the text of written_before, or -1 for a place in a
-                // match or in the text of a protect comment.
+                // match or in the text of a protect comment. With at_match, a place in a match gives the
+                // place of that match.
                 var each_marker = new RegExp(either.source, "g");
-                var copy_place = function(place, written_place){
+                var copy_place = function(place, written_place, at_match){
                     var from = safe_before(place), longer = 0;
                     each_marker.lastIndex = from;
                     for(var marker = each_marker.exec(copy); marker && marker.index < place; marker = each_marker.exec(copy)){
                         var start = marker.index - from + longer, length = as_code_written(marker[0]).length;
                         if(written_place < start) break;
-                        if(written_place < start + length) return -1;
+                        if(written_place < start + length) return at_match && markers.at_start(marker[0]) !== null ? marker.index : -1;
                         longer += length - marker[0].length;
                     }
                     return from + written_place - longer;
@@ -2922,6 +2923,10 @@ jQuery(function(){
                 // match can hide a ">" there, and the part then starts too early. That does no harm:
                 // the part comes back as it was written, and it holds no tag.
                 //
+                // A match can also hold the start of that markup, or the characters after its "<". The
+                // copy then shows no start, and the content as it was written gives it. The part then
+                // starts at that match, because the editor gets a match as one comment.
+                //
                 // A match can hold the ">" that ends the markup, and the copy then shows the match up
                 // to that ">". The part goes on to the end of that match, as for a comment that ends
                 // in a match. Otherwise the part cuts the match, and the editor gets its rest as text.
@@ -2969,18 +2974,24 @@ jQuery(function(){
                     var match_start = next === -1 ? undefined : rest_starts[after_place + next];
                     if(closed !== -1 && match_start !== undefined && after_place + closed >= match_start) closed = -1;
                     if(next === -1 || (closed !== -1 && closed < next)) continue;
-                    var text_there = written_before(place), open_there = markup === -1 && !empty ? null : open_markup(text_there + "<!--", probe);
+                    var text_there = written_before(place);
+                    if(markup === -1){
+                        var written_end = text_there.lastIndexOf(">") + 1, written_start = text_there.slice(written_end).search(/<[!?\/]/);
+                        var shown_start = written_start === -1 ? -1 : copy_place(place, written_end + written_start, true);
+                        if(shown_start >= place - gap.length) markup = shown_start - (place - gap.length);
+                    }
+                    var open_there = markup === -1 && !empty ? null : open_markup(text_there + "<!--", probe);
                     var part_start = place, part_end = after_place;
                     var end_of_markup = after_place, part_rest = "";
                     // An end tag or a doctype can be open at the "<!--". A ">" in a quoted attribute value
                     // does not end an end tag, so that tag can start before the last ">". The copy must
-                    // show the start of that markup.
+                    // show the start of that markup, or a match must hold it.
                     //
                     // A protected part can lie in that markup, for example a doctype of the editor. That
                     // part can hold the ">" that ends the markup. Otherwise the search for that ">" goes
                     // on after the part. The part of the markup takes the place of each such part.
                     var tag_number = open_there ? -1 : open_tag(text_there, probe);
-                    var tag_at = tag_number === -1 ? -1 : copy_place(place, tag_starts(text_there)[tag_number]);
+                    var tag_at = tag_number === -1 ? -1 : copy_place(place, tag_starts(text_there)[tag_number], true);
                     var tag = tag_at !== -1 && !kept.some(function(part){ return part.start < tag_at && part.end > tag_at; });
                     if(!tag && markup === -1 && !empty) continue;
                     var ends_tag = function(to, rest){ return !tag || markup_read_after(written_before(to) + rest, probe); };
@@ -2988,6 +2999,8 @@ jQuery(function(){
                         part_start = tag ? tag_at : place - gap.length + markup;
                         // The markup cannot start in the text of a match that the copy shows.
                         if(in_match_text(part_start)) continue;
+                        // A match that holds the start of the markup is in the part from its own start.
+                        if(rest_starts[part_start] !== undefined) part_start = rest_starts[part_start];
                         if(INSTRUCTION_OF_EDITOR.test(hidden_parts.slice(part_start))) continue;
                         // The ">" of an empty comment ends the markup.
                         empty = empty && ends_tag(after_place, "");
