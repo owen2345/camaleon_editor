@@ -345,7 +345,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
     # The text of a protect comment in a match can end a comment whose "<!--" the content and that
     # match share. The comment stays a comment, and the text of the match after it goes back encoded.
-    it 'gives back the text of a match after a protect comment text that ends a comment encoded with no_events' do
+    it 'gives back the text of a match after a protect comment text in a video encoded at a read with no_events' do
       set_up_text_editors(%w[ends], <<~JS)
         cama_get_tinymce_settings({selector: selector, protect: [/--\\[\\w+\\][\\s\\S]*?@@/g], media_filter_html: true})
       JS
@@ -725,7 +725,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
     # The text of a protect comment in the match ends that comment too, as a "-->" in the match does.
     ['!--', '--', '-'].each do |piece|
-      it "gives back a comment that a protect comment text in a match ends, with the \"#{piece}\" of its start there" do
+      it "gives back a comment that a protect comment text ends in the match with the \"#{piece}\" of its \"<!--\"" do
         set_up_text_editors(%w[pieces], <<~JS)
           cama_get_tinymce_settings({selector: selector, protect: [/#{piece}\\[\\w+\\][\\s\\S]*?@@/g]})
         JS
