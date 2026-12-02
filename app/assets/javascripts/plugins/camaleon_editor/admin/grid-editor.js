@@ -2791,6 +2791,10 @@ jQuery(function(){
                 //
                 // rest_ends gives the end of each such match, at the place of its rest in the copy.
                 // rest_starts gives the start of that match there.
+                //
+                // The copy shows the text of such a match before its rest. The editor gets the whole
+                // match as one comment, so it reads no markup in that text. Thus no protected part
+                // starts there. in_match_text says whether a place of the copy is in that text.
                 var rest_ends = Object.create(null), rest_starts = Object.create(null);
                 tinymce.each(ends, function(end){
                     var at = copy.indexOf(end.marker), to = at - end.length, stop = at + end.own;
@@ -2808,6 +2812,10 @@ jQuery(function(){
                         });
                     }
                 });
+                var in_match_text = function(place){
+                    for(var rest in rest_starts) if(place >= rest_starts[rest] && place < Number(rest)) return true;
+                    return false;
+                };
                 // The parser of the editor reads a doctype from "<!DOCTYPE" in capital letters to the
                 // next ">", and drops it. The editor gets each match as a protect comment, so the ">" of
                 // the first match ends that doctype, and the match is lost with it. A browser makes no
@@ -2818,7 +2826,8 @@ jQuery(function(){
                 // end of the content, and the part gives it a ">".
                 //
                 // The editor reads that doctype where a browser reads markup. It also reads it in markup
-                // that it reads as text: a comment with no "<!--", an end tag or a doctype.
+                // that it reads as text: a comment with no "<!--", an end tag or a doctype. It reads
+                // none in the text of a match.
                 //
                 // written_before gives the copy before a place as it was written, from the last safe place
                 // before it. safe_places gives those places of the copy in their order.
@@ -2861,6 +2870,7 @@ jQuery(function(){
                 };
                 var doctype_end = new RegExp(">|" + either.source, "g");
                 copy.replace(/<!DOCTYPE/g, function(doctype, start){
+                    if(in_match_text(start)) return doctype;
                     var end = -1, with_match = false;
                     doctype_end.lastIndex = start;
                     for(var ended = doctype_end.exec(copy); ended && end === -1; ended = doctype_end.exec(copy)){
@@ -2970,6 +2980,8 @@ jQuery(function(){
                     var ends_tag = function(to, rest){ return !tag || markup_read_after(written_before(to) + rest, probe); };
                     if(tag || (open_there && !open_there.comment && markup !== -1)){
                         part_start = tag ? tag_at : place - gap.length + markup;
+                        // The markup cannot start in the text of a match that the copy shows.
+                        if(in_match_text(part_start)) continue;
                         if(INSTRUCTION_OF_EDITOR.test(hidden_parts.slice(part_start))) continue;
                         // The ">" of an empty comment ends the markup.
                         empty = empty && ends_tag(after_place, "");

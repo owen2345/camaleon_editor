@@ -1081,6 +1081,27 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
     end
 
+    # The editor gets a match as one comment, so it reads no doctype in the text of the match. The
+    # match holds the ">" that ends the markup before it.
+    ['<!x', '<?x', '</x y'].each do |start|
+      it "gives back a match with a \"<!DOCTYPE\" that ends a \"#{start}\" as it was written" do
+        answer = through_the_text_editor("<p>a #{start} <% t(\"<!DOCTYPE html>\") %> b</p><p>c</p>")
+
+        expect(answer.delete("\n")).to eq("<p>a #{start.sub('<', '&lt;')} <% t(\"<!DOCTYPE html>\") %> b</p><p>c</p>")
+      end
+    end
+
+    # The first match hides the "<!" of a comment, and the next match holds the ">" that ends it.
+    # The "<!x" before that ">" is text of the next match, and starts no markup for the editor.
+    it 'gives back a match with a "<!x" and a "<!--" that ends a comment whose "<!" a match holds' do
+      set_up_text_editors(%w[ends], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<!/g, /<%[\\s\\S]*?%>/g]})
+      JS
+      content = '<p>@@b<!<% <!x <!----> q %> d</p><p>c</p>'
+
+      expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
+    end
+
     # A browser reads the text from "<?" to the next ">" as one comment. A "<!--" in that text starts
     # no comment.
     context 'with a match that holds a "<!--" after "<?"' do
