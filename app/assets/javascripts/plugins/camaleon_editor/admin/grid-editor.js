@@ -2475,16 +2475,19 @@ jQuery(function(){
                         //
                         // The text of a protect comment in the content also ends the comment, as its
                         // "-->" does. The copy has a hidden marker in the place of that text. That
-                        // text is no tag, so its "<" does not count.
+                        // text is no tag, so its "<" does not count. A match can hold that text
+                        // too. When that match comes before each other end, a match holds the end.
                         var plain_after = masked(in_comment) + next + markers.as_written(later, parts, masked).slice(from_follower);
                         var ended = /--!?>/.exec(content_after);
                         var ends_it = ended && plain_after.slice(ended.index, ended.index + ended[0].length) === ended[0];
-                        var hidden_end = -1;
-                        plain_after.slice(0, ended ? ended.index : plain_after.length).replace(hidden.found, function(in_text, letters, place){
-                            if(hidden_end === -1 && with_comment_ends(in_text) !== in_text) hidden_end = place;
+                        var hidden_end = -1, in_match = false;
+                        content_after.slice(0, ended ? ended.index : content_after.length).replace(hidden.found, function(in_text, letters, place){
+                            if(hidden_end !== -1 || with_comment_ends(in_text) === in_text) return in_text;
+                            hidden_end = place;
+                            in_match = plain_after.slice(place, place + in_text.length) !== in_text;
                             return in_text;
                         });
-                        var end_at = hidden_end !== -1 ? hidden_end : ends_it ? ended.index : -1;
+                        var end_at = in_match ? -1 : hidden_end !== -1 ? hidden_end : ends_it ? ended.index : -1;
                         var from_content = joined && start === 0 && first.length > 1;
                         if(!from_content && (end_at === -1 || plain_after.slice(0, end_at).indexOf("<") !== -1)){
                             code[marker] = Math.max(start - (text.length - part.length), 0);

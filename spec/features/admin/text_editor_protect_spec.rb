@@ -519,6 +519,21 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       end
     end
 
+    # The text of a protect comment in a later match is an end in a match too, also when the content
+    # has another end after that match.
+    it 'shows the text after a match with a "<!--" when the first end is a protect comment text in a later match' do
+      content = '<p>a <%= "<!--" %> b <% c <!--mce:protected %3C%25%20x%20%25%3E--> d %> e --> f</p><p>g</p>'
+      answer = page.evaluate_script(<<~JS, content)
+        (function(markup){
+          var editor = tinymce.get('protected');
+          editor.setContent(markup);
+          return [editor.getBody().textContent, editor.getContent().replace(/\\n/g, '')];
+        })(arguments[0])
+      JS
+
+      expect(answer).to eq(['a  b  e --> fg', content.sub(' --> f', ' --&gt; f')])
+    end
+
     # A "<" of the content before that end can start a tag. A kept comment hides that tag from the
     # editor, and the save then loses or adds a closing tag. Thus the match is code there too, and
     # the editor writes a "-->" in text as "--&gt;".
