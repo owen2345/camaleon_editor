@@ -124,7 +124,9 @@ page that loads the grid editor, a match also comes back in these places:
 - After a `<!--` in such markup. A browser reads a `<!--` in the markup from `<!x` or `<?x` as text
   of that markup, up to its `>`. The editor starts a comment at that `<!--`, and reads it to the
   end of the comment of the match. Thus that markup comes back as it was written when a match
-  follows it before the next `-->`. Markup that nothing ends comes back with a `>`. A processing
+  follows it before the next `-->`.
+- Before the `>` that ends such markup. That `>` can be in the match, also in a `-->`, or in the
+  text `<!--mce:protected …-->`. Markup that nothing ends comes back with a `>`. A processing
   instruction that the editor reads stays as the next item says.
 - In a processing instruction, as it was written, with the whole processing instruction. The editor
   reads a processing instruction from `<?` and a name to the next `?>` or `/>`.

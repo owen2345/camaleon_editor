@@ -561,11 +561,13 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
 
     # A match can hold the ">" that ends the markup. The protected part goes on to the end of that
-    # match. A comment can also start in the rest of that match.
+    # match. A comment can also start in the rest of that match. That ">" can also be the ">" of
+    # a "-->" in the match.
     [
       '<p>a <!x <!-- <% y > w %> b</p><p>c</p>',
       '<p>a <?x<!-- n <% y > w %> b</p><p>c</p>',
-      '<p>a <!x <!-- <% y > <!-- z %> --> b</p><p>c</p>'
+      '<p>a <!x <!-- <% y > <!-- z %> --> b</p><p>c</p>',
+      '<p>a <!x <!-- <% a --> b %> c</p><p>d</p>'
     ].each do |content|
       it "gives back #{content} as it was written" do
         expect(through_the_text_editor(content).delete("\n")).to eq(content)
@@ -592,6 +594,15 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       content = '<p>k <?x<!-- n <?php a > b ?> c</p>'
 
       expect(through_the_text_editor(content, id: 'both').delete("\n")).to eq(content)
+    end
+
+    # The text of a protect comment in the content ends the markup, as its "-->" does for a browser.
+    ['<!x', '</ '].each do |start|
+      it "gives back a \"<!--\" in the markup from \"#{start}\" that a protect comment text ends as it was written" do
+        content = "<p>a #{start} <!-- <!--mce:protected %3C%25%20x%20%25%3E--> b <% y %> c</p><p>d</p>"
+
+        expect(through_the_text_editor(content).delete("\n")).to eq(content)
+      end
     end
 
     # The match holds the ">" or the "->" that ends the empty comment.

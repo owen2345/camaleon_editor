@@ -2649,10 +2649,12 @@ jQuery(function(){
                 // comment. Otherwise the editor writes that end as text, for example ">" as "&gt;".
                 //
                 // rest_ends gives the end of each such match, at the place of its rest in the copy.
-                var rest_ends = Object.create(null);
+                // rest_starts gives the start of that match there.
+                var rest_ends = Object.create(null), rest_starts = Object.create(null);
                 tinymce.each(ends, function(end){
                     var at = copy.indexOf(end.marker), to = at - end.length, stop = at + end.own;
                     rest_ends[at] = stop;
+                    rest_starts[at] = to;
                     var start = end.text === null ? -1 : started(copy.slice(0, to), end.text);
                     if(start !== -1){
                         var head = heads[markers.at_start(copy.slice(start + 4))];
@@ -2698,6 +2700,8 @@ jQuery(function(){
                 // A match can hold the ">" that ends the markup, and the copy then shows the match up
                 // to that ">". The part goes on to the end of that match, as for a comment that ends
                 // in a match. Otherwise the part cuts the match, and the editor gets its rest as text.
+                // That ">" can be the ">" of a "-->". The editor gets the match as one comment, so
+                // that "-->" in the match is not the next end of a comment.
                 // A protected part can also start before that ">", for example at that match. The
                 // markup then becomes the start of that part. Markup that nothing ends goes on to the
                 // end of the content, and the part gives it a ">". Otherwise a browser reads the
@@ -2717,7 +2721,7 @@ jQuery(function(){
                 });
                 hidden_parts += copy.slice(from);
                 var begun = [], follows = new RegExp(PART + "|" + either.source), probe = sentinels.marker_for([], "");
-                var end_or_part = new RegExp("[>" + PART + FILLER + "]");
+                var end_or_part = new RegExp("[>" + PART + FILLER + "]|" + hidden.found.source, "g");
                 hidden_parts.replace(/<!--(-?>)?/g, function(comment, ended, place){
                     begun.push([place, place + comment.length, !!ended]);
                     return comment;
@@ -2733,6 +2737,8 @@ jQuery(function(){
                     if(markup === -1 && !empty) continue;
                     var after_it = hidden_parts.slice(after_place);
                     var next = after_it.search(follows), closed = after_it.search(/--!?>/);
+                    var match_start = next === -1 ? undefined : rest_starts[after_place + next];
+                    if(closed !== -1 && match_start !== undefined && after_place + closed >= match_start) closed = -1;
                     if(next === -1 || (closed !== -1 && closed < next)) continue;
                     var open_there = open_markup(as_code_written(copy.slice(0, place)) + "<!--", probe);
                     var part_start = place, part_end = after_place;
@@ -2741,8 +2747,18 @@ jQuery(function(){
                         part_start = place - gap.length + markup;
                         if(INSTRUCTION_OF_EDITOR.test(hidden_parts.slice(part_start))) continue;
                         // The ">" of an empty comment ends the markup.
-                        var stop = empty ? -1 : after_it.search(end_or_part);
-                        if(!empty && stop !== -1 && after_it.charAt(stop) !== ">"){
+                        // A hidden comment that is a comment ends the markup too, as its "-->" does in
+                        // the content.
+                        var stop = -1, end_text = "";
+                        end_or_part.lastIndex = 0;
+                        for(var ended = empty ? null : end_or_part.exec(after_it); ended; ended = end_or_part.exec(after_it)){
+                            var in_part = ended[0] === PART || ended[0] === FILLER;
+                            if(!in_part && ended[0] !== ">" && with_comment_ends(ended[0]) === ended[0]) continue;
+                            stop = ended.index;
+                            end_text = ended[0];
+                            break;
+                        }
+                        if(end_text === PART || end_text === FILLER){
                             var later_start = after_place + stop, later_part = null;
                             tinymce.each(kept, function(part){ if(part.start === later_start) later_part = part; });
                             if(later_part){
@@ -2752,7 +2768,7 @@ jQuery(function(){
                             }
                             continue;
                         }
-                        if(!empty) markup_end = stop === -1 ? copy.length : after_place + stop + 1;
+                        if(!empty) markup_end = stop === -1 ? copy.length : after_place + stop + end_text.length;
                         if(!empty && stop === -1) part_rest = ">";
                         part_end = rest_ends[markup_end] === undefined ? markup_end : rest_ends[markup_end];
                     } else if(!(empty && open_there && open_there.comment && open_there.text === "")) continue;
