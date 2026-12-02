@@ -2294,6 +2294,23 @@ jQuery(function(){
                 }
                 return null;
             };
+            // Whether a browser reads markup after the text: DOMParser reads a comment that starts
+            // there. It reads none in a tag, in a comment or in raw text.
+            var markup_read_after = function(text, marker){ return browser_comments(text + "<!--" + marker).indexOf(marker) !== -1; };
+            // The start of the end tag or of the doctype that a browser leaves open at the end of the
+            // text, or -1. A browser makes no node of them, so open_markup gives null there. An end
+            // tag is open there only with text after its name. A doctype ends at the next ">". An end
+            // tag ends at the next ">" that is in no quoted attribute value. A browser reads a "<!--"
+            // before that ">" as text of the markup.
+            //
+            // That markup is the first markup after the last ">" of the text: no markup starts in it.
+            // It is no end tag and no doctype when the text before it leaves other markup open.
+            var END_TAG_OR_DOCTYPE = /^(?:<\/[a-z]|<!doctype)/i;
+            var open_tag = function(text, marker){
+                var from = text.lastIndexOf(">") + 1, tail = text.slice(from), at = tail.search(/<[!?\/a-z]/i);
+                if(at === -1 || !END_TAG_OR_DOCTYPE.test(tail.slice(at))) return -1;
+                return markup_read_after(text.slice(0, from + at), marker) ? from + at : -1;
+            };
             // The first "<!", "<?" or "</" of a text after its last ">": "<!--" for the start of a
             // comment, MARKUP for another start, and "" for none. Markup other than a comment ends
             // at the next ">". Thus such markup can be open at the end of the text only with MARKUP.
@@ -2501,14 +2518,26 @@ jQuery(function(){
                         var in_copy = open_markup(with_comment_ends(shown_copy) + first, marker);
                         if(!in_copy || in_copy.comment) open = hidden_ends.length || COMMENT_END_IN_PART.test(part) ? open_at_end(before() + first, marker) : null;
                     }
+                    // An end tag or a doctype can be open before the part too, with no node. The copy
+                    // must show that markup, as above. tag gives the length of the copy from the start
+                    // of that markup to the part.
+                    var tag = 0;
+                    if(!open && !joined && can_end && open_tag(before() + first, marker) !== -1){
+                        var shown = with_comment_ends(shown_copy) + first, tag_start = open_tag(shown, marker);
+                        if(tag_start !== -1){
+                            tag = shown.length - tag_start;
+                            open = {text: null, comment: false};
+                        }
+                    }
                     if(open){
                         var places = hidden_ends, at_start = open.comment && /^-?!?>/.exec(part), later = open.comment ? /--!?>/g : />/g, place;
                         if(at_start) places.push(at_start[0].length);
                         while((place = later.exec(part))) places.push(place.index + place[0].length);
                         places.sort(function(a, b){ return a - b; });
                         for(var p = 0; p < places.length && closing === null; p++){
-                            var up_to = part.slice(0, places[p]);
-                            if(browser_comments(before() + first + with_comment_ends(up_to) + marker + ">", true).join("").indexOf(marker) === -1) closing = up_to;
+                            // An end tag or a doctype ends where a browser reads markup again.
+                            var up_to = part.slice(0, places[p]), read = before() + first + with_comment_ends(up_to);
+                            if(tag ? markup_read_after(read, marker) : browser_comments(read + marker + ">", true).join("").indexOf(marker) === -1) closing = up_to;
                         }
                     }
                     var out = "";
@@ -2587,7 +2616,7 @@ jQuery(function(){
                         if(from_follower) taken[follower] = from_follower;
                         return [left + head + "<!--" + tail + shown, next];
                     })();
-                    if(closing !== null) ends.push({marker: markers.at_start(written[0]), text: open.comment ? open.text : null, length: closing.length, own: written[0].length});
+                    if(closing !== null) ends.push({marker: markers.at_start(written[0]), text: open.comment ? open.text : null, length: closing.length, own: written[0].length, tag: tag});
                     shown_copy += out + written[0] + written[1];
                     return out + written[0] + written[1];
                 });
@@ -2648,6 +2677,10 @@ jQuery(function(){
                 // A protected part that starts in the rest of the match then starts at the end of the
                 // comment. Otherwise the editor writes that end as text, for example ">" as "&gt;".
                 //
+                // After an end tag or a doctype, that part starts at the start of that markup. The
+                // editor drops a doctype that it reads, with the text up to the next ">". Otherwise
+                // that ">" is the end of the protected part, and the editor drops the part too.
+                //
                 // rest_ends gives the end of each such match, at the place of its rest in the copy.
                 // rest_starts gives the start of that match there.
                 var rest_ends = Object.create(null), rest_starts = Object.create(null);
@@ -2661,7 +2694,9 @@ jQuery(function(){
                         found.push({start: head ? start - head.length : start, end: stop, rest: "", comments: [[start, at]]});
                     } else {
                         tinymce.each(found, function(part){
-                            if(part.start >= at && part.start < stop) part.start = to;
+                            if(part.start < at || part.start >= stop) return;
+                            part.start = to - end.tag;
+                            if(end.tag) part.comments.push([part.start, at]);
                         });
                     }
                 });
@@ -2707,6 +2742,11 @@ jQuery(function(){
                 // end of the content, and the part gives it a ">". Otherwise a browser reads the
                 // content after it in the editor as part of that markup.
                 //
+                // That markup can also be an end tag or a doctype, which open_tag finds. A ">" in a
+                // quoted attribute value does not end an end tag. Thus the markup ends at the first
+                // ">" after which a browser reads markup again. An end tag that no ">" can end stays
+                // as it is.
+                //
                 // The editor reads a processing instruction from "<?" and a name to the next "?>" or
                 // "/>", and it starts no comment there. Such markup stays as it is: tag_ends_given_back
                 // read that processing instruction, and left its end beside a marker.
@@ -2743,10 +2783,24 @@ jQuery(function(){
                     var open_there = open_markup(as_code_written(copy.slice(0, place)) + "<!--", probe);
                     var part_start = place, part_end = after_place;
                     var markup_end = after_place, part_rest = "";
-                    if(open_there && !open_there.comment && markup !== -1){
-                        part_start = place - gap.length + markup;
+                    // An end tag or a doctype starts after the last hidden comment that is a comment:
+                    // such a comment ends markup, as a ">" does.
+                    var tag_gap = gap;
+                    if(!open_there){
+                        gap.replace(hidden.found, function(in_gap, letters, at){
+                            if(with_comment_ends(in_gap) !== in_gap) tag_gap = gap.slice(at + in_gap.length);
+                            return in_gap;
+                        });
+                    }
+                    var tag_markup = open_there ? -1 : tag_gap.search(/<[!?\/a-z]/i);
+                    var tag = tag_markup !== -1 && END_TAG_OR_DOCTYPE.test(tag_gap.slice(tag_markup)) &&
+                        open_tag(as_code_written(copy.slice(0, place)), probe) !== -1;
+                    var ends_tag = function(to, rest){ return !tag || markup_read_after(as_code_written(copy.slice(0, to)) + rest, probe); };
+                    if(tag || (open_there && !open_there.comment && markup !== -1)){
+                        part_start = tag ? place - tag_gap.length + tag_markup : place - gap.length + markup;
                         if(INSTRUCTION_OF_EDITOR.test(hidden_parts.slice(part_start))) continue;
                         // The ">" of an empty comment ends the markup.
+                        empty = empty && ends_tag(after_place, "");
                         // A hidden comment that is a comment ends the markup too, as its "-->" does in
                         // the content.
                         var stop = -1, end_text = "";
@@ -2754,10 +2808,12 @@ jQuery(function(){
                         for(var ended = empty ? null : end_or_part.exec(after_it); ended; ended = end_or_part.exec(after_it)){
                             var in_part = ended[0] === PART || ended[0] === FILLER;
                             if(!in_part && ended[0] !== ">" && with_comment_ends(ended[0]) === ended[0]) continue;
+                            if(!in_part && !ends_tag(after_place + ended.index + ended[0].length, "")) continue;
                             stop = ended.index;
                             end_text = ended[0];
                             break;
                         }
+                        if(!empty && stop === -1 && !ends_tag(copy.length, ">")) continue;
                         if(end_text === PART || end_text === FILLER){
                             var later_start = after_place + stop, later_part = null;
                             tinymce.each(kept, function(part){ if(part.start === later_start) later_part = part; });

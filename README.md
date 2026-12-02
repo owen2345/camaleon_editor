@@ -119,15 +119,19 @@ page that loads the grid editor, a match also comes back in these places:
   text, as a browser reads it. An empty comment `<!-->` or `<!--->` before a match also comes back
   as it was written.
 - After markup that ends in the match. A browser ends a comment with no `<!--`, for example from
-  `<!x`, at the next `>`. It also ends the markup from `<?x` there. A match can hold that `>`. A
-  comment after that `>`, in the match or after it, comes back as it was written.
+  `<!x`, and the markup from `<?x` at the next `>`. A match can hold that `>`. A comment after that
+  `>`, in the match or after it, comes back as it was written. An end tag with text after its name,
+  for example `</x y`, and a doctype can end in a match too. When a comment starts in the rest of
+  that match, that markup also comes back as it was written.
 - After a `<!--` in such markup. A browser reads a `<!--` in the markup from `<!x` or `<?x` as text
-  of that markup, up to its `>`. The editor starts a comment at that `<!--`, and reads it to the
-  end of the comment of the match. Thus that markup comes back as it was written when a match
-  follows it before the next `-->`.
+  of that markup, up to its `>`. It reads a `<!--` in such an end tag and in a doctype in the same
+  way. The editor starts a comment at that `<!--`, and reads it to the end of the comment of the
+  match. Thus that markup comes back as it was written when a match follows it before the next
+  `-->`.
 - Before the `>` that ends such markup. That `>` can be in the match, also in a `-->`, or in the
-  text `<!--mce:protected …-->`. Markup that nothing ends comes back with a `>`. A processing
-  instruction that the editor reads stays as the next item says.
+  text `<!--mce:protected …-->`. A `>` in a quoted attribute value does not end an end tag.
+  Markup that nothing ends comes back with a `>`, but an end tag that no `>` can end stays as the
+  editor reads it. A processing instruction that the editor reads stays as the next item says.
 - In a processing instruction, as it was written, with the whole processing instruction. The editor
   reads a processing instruction from `<?` and a name to the next `?>` or `/>`.
 - At the start or the end of a tag. A match can start with the end of a tag, `>` or `/>`. It can

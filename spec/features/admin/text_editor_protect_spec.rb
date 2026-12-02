@@ -494,7 +494,12 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
         expect(answer.delete("\n")).to eq("<p>a #{start.sub('<', '&lt;')} <% y > <!-- z %> --> b</p><p>c</p>")
       end
+    end
 
+    # An end tag with text after its name and a doctype end at a ">" too. No comment starts in the
+    # rest of the match, so the match stays whole, and the editor reads the start of the markup as
+    # text.
+    ['<!x', '<?x', '</x', '<!doctype'].each do |start|
       it "gives back a comment with a match after a match that ends a \"#{start}\" as it was written" do
         answer = through_the_text_editor("<p>a #{start} <% y > %> <!-- n <% z %> --> b</p><p>c</p>")
 
@@ -529,7 +534,9 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     # A browser reads a "<!--" in a comment with no "<!--" at its start, and in the markup from "<?x",
     # as text of that markup. The parser of the editor starts a comment at that "<!--", and reads it
     # to the end of the comment of the match. Thus the whole markup is a protected part.
-    ['<!x', '<?x', '</ ', '<? '].each do |start|
+    # A browser reads an end tag with text after its name and a doctype in the same way, and it makes
+    # no node of them.
+    ['<!x', '<?x', '</ ', '<? ', '</x', '<!doctype', '<!DOCTYPE'].each do |start|
       it "gives back a \"<!--\" in the markup from \"#{start}\" before a comment with a match as it was written" do
         content = "<p>a #{start} <!-- > b</p><!-- n <% y %> --><p>c</p>"
 
@@ -562,12 +569,17 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
     # A match can hold the ">" that ends the markup. The protected part goes on to the end of that
     # match. A comment can also start in the rest of that match. That ">" can also be the ">" of
-    # a "-->" in the match.
+    # a "-->" in the match. A ">" in a quoted attribute value does not end an end tag for a browser.
     [
       '<p>a <!x <!-- <% y > w %> b</p><p>c</p>',
       '<p>a <?x<!-- n <% y > w %> b</p><p>c</p>',
       '<p>a <!x <!-- <% y > <!-- z %> --> b</p><p>c</p>',
-      '<p>a <!x <!-- <% a --> b %> c</p><p>d</p>'
+      '<p>a <!x <!-- <% a --> b %> c</p><p>d</p>',
+      '<p>a </x <!-- <% y > w %> b</p><p>c</p>',
+      '<p>a </x <!-- <% a --> b %> c</p><p>d</p>',
+      '<p>a </x <!-- > b <% y %> c</p><p>d</p>',
+      '<p>a </x k="<!-- >" r> b</p><!-- n <% y %> --><p>c</p>',
+      '<p>a </x k="<% y > " r> <!-- z %> --> b</p><p>c</p>'
     ].each do |content|
       it "gives back #{content} as it was written" do
         expect(through_the_text_editor(content).delete("\n")).to eq(content)
@@ -597,12 +609,40 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
 
     # The text of a protect comment in the content ends the markup, as its "-->" does for a browser.
-    ['<!x', '</ '].each do |start|
+    ['<!x', '</ ', '</x', '<!doctype'].each do |start|
       it "gives back a \"<!--\" in the markup from \"#{start}\" that a protect comment text ends as it was written" do
         content = "<p>a #{start} <!-- <!--mce:protected %3C%25%20x%20%25%3E--> b <% y %> c</p><p>d</p>"
 
         expect(through_the_text_editor(content).delete("\n")).to eq(content)
       end
+    end
+
+    # A browser makes no node of an end tag with text after its name, or of a doctype. The editor
+    # reads "</x " and "<!doctype" as text, and it drops a "<!DOCTYPE" with the text up to the next
+    # ">". Thus the protected part of the comment starts at that markup.
+    ['</x', '<!doctype', '<!DOCTYPE'].each do |start|
+      it "gives back a \"#{start}\" that ends in a match before a comment in that match as it was written" do
+        content = "<p>a #{start} <% y > <!-- z %> --> b</p><p>c</p>"
+
+        expect(through_the_text_editor(content).delete("\n")).to eq(content)
+      end
+    end
+
+    it 'gives back a "<!--" and a match in an end tag that nothing ends' do
+      set_up_text_editors(%w[both], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /\\[\\w+\\]/g]})
+      JS
+      answer = through_the_text_editor('<p>a</p></x <!-- [w]', id: 'both')
+
+      expect(answer.delete("\n")).to eq('<p>a</p></x <!-- [w]>')
+    end
+
+    # The text of a protect comment in the content can end a comment before the end tag. That text
+    # has the last ">" before the end tag.
+    it 'gives back a "<!--" in an end tag after the text of a protect comment as it was written' do
+      content = '<p>a <!-- q <!--mce:protected %3C%25%20x%20%25%3E--></x <!-- > b</p><!-- n <% y %> --><p>c</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
     # The match holds the ">" or the "->" that ends the empty comment.
