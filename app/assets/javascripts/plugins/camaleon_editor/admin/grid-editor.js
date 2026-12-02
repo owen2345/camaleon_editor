@@ -2242,10 +2242,13 @@ jQuery(function(){
             // part closes each comment. Otherwise DOMParser reads that copy and the part, with the
             // marker after them. A browser ends a comment that nothing closes at the end of the text.
             // Thus that comment ends with the marker, and its text gives its start in the part.
-            var open_comment = function(before, part, marker){
+            //
+            // The text of a protect comment in the part ends a comment too. For that read,
+            // with_ends writes each hidden comment of the part as a comment.
+            var open_comment = function(before, part, marker, with_ends){
                 var last = part.lastIndexOf("<!--");
                 if(last === -1 || COMMENT_END.test(part.slice(last + 4))) return -1;
-                var texts = browser_comments(before() + part + marker);
+                var texts = browser_comments(before() + with_ends(part) + marker);
                 for(var i = part.indexOf("<!--"); i !== -1; i = part.indexOf("<!--", i + 4)){
                     if(texts.indexOf(as_read(part.slice(i + 4)) + marker) !== -1) return i;
                 }
@@ -2441,11 +2444,14 @@ jQuery(function(){
                         // left stays in the copy before the markers.
                         var left = joined ? "" : first, text = joined ? first + part : part;
                         var rest = comment_start_rest(part, ahead), shown;
-                        var start = open_comment(function(){ return before() + left; }, text + rest, marker);
+                        var start = open_comment(function(){ return before() + left; }, text + rest, marker, with_comment_ends);
                         if(start === -1){
                             if(joined){
-                                var closed = COMMENT_END.exec(text.slice(4));
-                                return [as_whole(text, 0, closed ? 4 + closed.index + closed[0].length : text.length), after];
+                                // The comment ends at its first end in the text: a "-->", or
+                                // the text of a protect comment.
+                                var closed = COMMENT_END.exec(text.slice(4)), to = closed ? 4 + closed.index + closed[0].length : text.length;
+                                if(hidden_ends.length) to = Math.min(to, first.length + hidden_ends[0]);
+                                return [as_whole(text, 0, to), after];
                             }
                             shown = comment_end_start(part, ahead);
                             return [left + (shown ? markers.marker_for(parts, part.slice(0, part.length - shown.length)) : marker) + shown, after];

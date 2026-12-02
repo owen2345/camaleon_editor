@@ -342,6 +342,26 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         expect(answer).to eq(%(<p><video width="300" height="150"><source src="a.mp4" />#{text}</video></p>))
       end
     end
+
+    # The text of a protect comment in a match can end a comment whose "<!--" the content and that
+    # match share. The comment stays a comment, and the text of the match after it goes back encoded.
+    it 'gives back the text of a match after a protect comment text that ends a comment encoded with no_events' do
+      set_up_text_editors(%w[ends], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/--\\[\\w+\\][\\s\\S]*?@@/g], media_filter_html: true})
+      JS
+      comment = '<!--[x] <!--mce:protected %3C%25%20x%20%25%3E-->'
+      markup = %(<p><video><source src="a.mp4">#{comment} <b onclick="y">t</b> @@</video></p>)
+      answer = page.evaluate_script(<<~JS, markup)
+        (function(markup){
+          var editor = tinymce.get('ends');
+          editor.setContent(markup);
+          return editor.getContent({no_events: true});
+        })(arguments[0])
+      JS
+
+      expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4" />' \
+                           "#{comment} &lt;b onclick=\"y\"&gt;t&lt;/b&gt; @@</video></p>")
+    end
   end
 
   # With media_filter_html false, the media plugin gives back the content of a video as it is.
@@ -701,6 +721,26 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       content = '<p>x @@a<!-- n <!--mce:protected %3C%25%20x%20%25%3E--> y</p><p>c</p>'
 
       expect(through_the_text_editor(content, id: 'pieces').delete("\n")).to eq(content)
+    end
+
+    # The text of a protect comment in the match ends that comment too, as a "-->" in the match does.
+    ['!--', '--', '-'].each do |piece|
+      it "gives back a comment that a protect comment text in a match ends, with the \"#{piece}\" of its start there" do
+        set_up_text_editors(%w[pieces], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/#{piece}\\[\\w+\\][\\s\\S]*?@@/g]})
+        JS
+        content = '<p>a <!--[x] <!--mce:protected %3C%25%20x%20%25%3E--> @@ b</p><p>c</p>'
+
+        expect(through_the_text_editor(content, id: 'pieces').delete("\n")).to eq(content)
+      end
+    end
+
+    # A match can hold a comment that such a text ends, and a "<!--" after it. The comment that
+    # starts at that "<!--" ends after the match.
+    it 'gives back a comment that starts in a match after a comment that a protect comment text ends there' do
+      content = '<p>a <% p <!-- b <!--mce:protected %3C%25%20x%20%25%3E--> c <!-- d %> e --> f</p><p>g</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
     it 'gives back a comment that starts before a match and ends in it as it was written' do
