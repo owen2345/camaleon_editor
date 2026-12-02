@@ -679,7 +679,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
 
     ['!--', '--', '-'].each do |piece|
-      it "gives back a comment whose \"<!--\" ends with the \"#{piece}\" of a match and that such a text ends" do
+      it "gives back a comment that a protect comment text ends, with the \"#{piece}\" of its \"<!--\" in a match" do
         set_up_text_editors(%w[pieces],
                             "cama_get_tinymce_settings({selector: selector, protect: [/#{piece}\\[\\w+\\]/g]})")
         content = '<p>a <!--[x] y <!--mce:protected %3C%25%20x%20%25%3E--> b</p><p>c</p>'
