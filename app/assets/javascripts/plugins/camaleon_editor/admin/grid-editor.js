@@ -2380,7 +2380,14 @@ jQuery(function(){
             //
             // The text after the start of that markup does not end it, and a browser reads markup at
             // that start. It reads none there when the text before leaves other markup open.
+            //
+            // A text can leave such markup open in two cases only: the markup starts after the last ">"
+            // of the text, or a quoted attribute value of an end tag holds a ">". The first line tests
+            // both, because the search of each start costs much more for a long text.
+            var TAG_START = /<\/[a-z]|<!doctype/i, END_IN_QUOTES = /<\/[a-z][^>]*=[\t\n\f\r ]*(?:"[^"]*>|'[^']*>)/i;
             var open_tag = function(text, marker){
+                var after_last_end = text.lastIndexOf(">") + 1;
+                if(!TAG_START.test(text.slice(after_last_end)) && !END_IN_QUOTES.test(text.slice(0, after_last_end))) return -1;
                 var starts = tag_starts(text);
                 for(var i = 0; i < starts.length; i++){
                     if(markup_end(text.slice(starts[i])) === -1 && markup_read_after(text.slice(0, starts[i]), marker)) return i;
