@@ -2314,22 +2314,49 @@ jQuery(function(){
             };
             // A text that grows, for the reads of DOMParser. text gives it from its last safe place.
             // The search for that place reads the text that as_read_by writes. It starts at the last
-            // ">" of the text.
+            // ">" of the text. After a search, the next search waits for WINDOW more characters,
+            // and for a quarter more of a long text. Thus the searches of a text with no safe place
+            // read a few times its length, not the square of it.
+            //
+            // tag_can_be_open makes the first test of open_tag for that text with more text after
+            // it. Content with no safe place gives a long text, so the test reads each part of the
+            // text one time only. tail gives the text after the last ">". unread gives the text
+            // before that ">" that the test did not read. END_IN_QUOTES can match only from a start
+            // in the text that it did not read: after an earlier start, a ">" outside a quoted
+            // value came first.
             var read_text = function(windows, as_read_by, marker){
-                var text = "", next = WINDOW;
-                return {
-                    add: function(more){ text += more; },
+                var text = "", next = WINDOW, tail = "", unread = "", quoted = false;
+                var reader = {
+                    add: function(more){
+                        var end = more.lastIndexOf(">") + 1;
+                        text += more;
+                        if(end) unread += tail + more.slice(0, end);
+                        tail = end ? more.slice(end) : tail + more;
+                    },
                     text: function(){
                         if(!windows || text.length < next) return text;
                         for(var cut = text.lastIndexOf(">") + 1, tries = 0; cut && tries < 3; cut = text.lastIndexOf(">", cut - 2) + 1, tries++){
                             if(!safe_after(as_read_by(text.slice(0, cut)), marker)) continue;
                             text = text.slice(cut);
+                            var end = text.lastIndexOf(">") + 1;
+                            unread = text.slice(0, end);
+                            tail = text.slice(end);
+                            quoted = false;
                             break;
                         }
-                        next = text.length + WINDOW;
+                        next = text.length + Math.max(WINDOW, text.length >> 2);
                         return text;
+                    },
+                    tag_can_be_open: function(more){
+                        reader.text();
+                        var end = more.lastIndexOf(">") + 1;
+                        if(TAG_START.test(end ? more.slice(end) : tail + more)) return true;
+                        quoted = quoted || (unread !== "" && END_IN_QUOTES.test(unread));
+                        unread = "";
+                        return quoted || (end > 0 && END_IN_QUOTES.test(tail + more.slice(0, end)));
                     }
                 };
+                return reader;
             };
             // The place in the text after the end tag or the doctype that starts the text, or -1 when
             // the text does not end that markup. A doctype ends at the first ">". An end tag ends at
@@ -2383,11 +2410,12 @@ jQuery(function(){
             //
             // A text can leave such markup open in two cases only: the markup starts after the last ">"
             // of the text, or a quoted attribute value of an end tag holds a ">". The first line tests
-            // both, because the search of each start costs much more for a long text.
+            // both, because the search of each start costs much more for a long text. With tested,
+            // the caller made that test.
             var TAG_START = /<\/[a-z]|<!doctype/i, END_IN_QUOTES = /<\/[a-z][^>]*=[\t\n\f\r ]*(?:"[^"]*>|'[^']*>)/i;
-            var open_tag = function(text, marker){
-                var after_last_end = text.lastIndexOf(">") + 1;
-                if(!TAG_START.test(text.slice(after_last_end)) && !END_IN_QUOTES.test(text.slice(0, after_last_end))) return -1;
+            var open_tag = function(text, marker, tested){
+                var after_last_end = tested ? 0 : text.lastIndexOf(">") + 1;
+                if(!tested && !TAG_START.test(text.slice(after_last_end)) && !END_IN_QUOTES.test(text.slice(0, after_last_end))) return -1;
                 var starts = tag_starts(text);
                 for(var i = 0; i < starts.length; i++){
                     if(markup_end(text.slice(starts[i])) === -1 && markup_read_after(text.slice(0, starts[i]), marker)) return i;
@@ -2614,8 +2642,15 @@ jQuery(function(){
                     // quoted attribute value does not end an end tag, so the test of written_tail does
                     // not count here. The copy must show that markup, as above. tag gives the length of
                     // the copy from the start of that markup to the part.
+                    //
+                    // written_copy makes the first test of open_tag, so that a match with a ">" does not
+                    // read the whole copy before it.
                     var tag = 0;
-                    if(!open && !joined && (hidden_ends.length || /<!--|>/.test(part)) && open_tag(before() + first, marker) !== -1){
+                    var tag_can_be_open = function(){
+                        copy_before(at);
+                        return written_copy.tag_can_be_open(hidden.as_written(skipped, protect_comments) + first);
+                    };
+                    if(!open && !joined && (hidden_ends.length || /<!--|>/.test(part)) && tag_can_be_open() && open_tag(before() + first, marker, true) !== -1){
                         var shown = shown_copy.text() + first, tag_number = open_tag(with_comment_ends(shown), marker);
                         if(tag_number !== -1){
                             tag = shown.length - tag_starts(shown)[tag_number];
