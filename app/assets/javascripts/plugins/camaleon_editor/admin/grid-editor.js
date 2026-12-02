@@ -2900,6 +2900,12 @@ jQuery(function(){
                     for(var rest in rest_starts) if(place > rest_starts[rest] && place <= Number(rest)) return rest_ends[rest];
                     return place;
                 };
+                // A match with a "<!--" that is code leaves a comment open for a browser, and the content
+                // after it is text of that comment. Markup there that nothing ends needs no end.
+                var in_browser_comment = function(place){
+                    var open = has_code ? open_markup(as_written(copy.slice(0, place)), probe) : null;
+                    return !!open && open.comment;
+                };
                 // The parser of the editor reads a doctype from "<!DOCTYPE" in capital letters to the
                 // next ">", and drops it. The editor gets each match as a protect comment, so the ">" of
                 // the first match ends that doctype, and the match is lost with it. A browser makes no
@@ -2966,7 +2972,7 @@ jQuery(function(){
                     if(!with_match && (end === -1 || stop === end)) return doctype;
                     var text_before = written_before(start), open_before = open_markup(text_before, probe);
                     if(open_before ? open_before.comment : !markup_read_after(text_before, probe) && open_tag(text_before, probe) === -1) return doctype;
-                    found.push({start: start, end: stop, rest: end === -1 ? ">" : "", comments: [[start, end === -1 ? stop : end]]});
+                    found.push({start: start, end: stop, rest: end === -1 && !in_browser_comment(start) ? ">" : "", comments: [[start, end === -1 ? stop : end]]});
                     return doctype;
                 });
                 // The protected parts in the order of the copy. Two parts can hold the same text of the
@@ -3122,7 +3128,7 @@ jQuery(function(){
                             continue;
                         }
                         if(!empty) end_of_markup = stop === -1 ? copy.length : after_place + stop + end_text.length;
-                        if(!empty && stop === -1) part_rest = last_rest;
+                        if(!empty && stop === -1 && !in_browser_comment(part_start)) part_rest = last_rest;
                         part_end = match_end(end_of_markup);
                     } else if(!(empty && open_there && open_there.comment && open_there.text === "") || in_match_text(place)) continue;
                     if(tag){
