@@ -2608,7 +2608,7 @@ jQuery(function(){
                     // not count here. The copy must show that markup, as above. tag gives the length of
                     // the copy from the start of that markup to the part.
                     var tag = 0;
-                    if(!open && !joined && (hidden_ends.length || part.indexOf(">") !== -1) && open_tag(before() + first, marker) !== -1){
+                    if(!open && !joined && (hidden_ends.length || /<!--|>/.test(part)) && open_tag(before() + first, marker) !== -1){
                         var shown = shown_copy.text() + first, tag_number = open_tag(with_comment_ends(shown), marker);
                         if(tag_number !== -1){
                             tag = shown.length - tag_starts(shown)[tag_number];
@@ -2648,6 +2648,12 @@ jQuery(function(){
                                 if(hidden_ends.length) to = Math.min(to, first.length + hidden_ends[0]);
                                 return [as_whole(text, 0, to), after];
                             }
+                            // A browser reads a "<!--" of the part as text of an end tag or of a doctype
+                            // that the part does not end. The editor reads that markup as text, and starts
+                            // a comment at that "<!--". Thus the copy shows that "<!--" between two markers,
+                            // and the rule for a "<!--" in markup keeps the whole markup.
+                            var in_tag = tag && closing === null ? part.indexOf("<!--") : -1;
+                            if(in_tag !== -1) return [left + markers.marker_for(parts, part.slice(0, in_tag)) + "<!--" + markers.marker_for(parts, part.slice(in_tag + 4)), after];
                             shown = comment_end_start(part, ahead);
                             return [left + (shown ? markers.marker_for(parts, part.slice(0, part.length - shown.length)) : marker) + shown, after];
                         }
@@ -2945,10 +2951,14 @@ jQuery(function(){
                     var end_of_markup = after_place, part_rest = "";
                     // An end tag or a doctype can be open at the "<!--". A ">" in a quoted attribute value
                     // does not end an end tag, so that tag can start before the last ">". The copy must
-                    // show the start of that markup, after the last protected part.
+                    // show the start of that markup.
+                    //
+                    // A protected part can lie in that markup, for example a doctype of the editor. That
+                    // part can hold the ">" that ends the markup. Otherwise the search for that ">" goes
+                    // on after the part. The part of the markup takes the place of each such part.
                     var tag_number = open_there ? -1 : open_tag(text_there, probe);
                     var tag_at = tag_number === -1 ? -1 : copy_place(place, tag_starts(text_there)[tag_number]);
-                    var tag = tag_at >= after_parts;
+                    var tag = tag_at !== -1 && !kept.some(function(part){ return part.start < tag_at && part.end > tag_at; });
                     if(!tag && markup === -1 && !empty) continue;
                     var ends_tag = function(to, rest){ return !tag || markup_read_after(written_before(to) + rest, probe); };
                     if(tag || (open_there && !open_there.comment && markup !== -1)){
@@ -2962,6 +2972,14 @@ jQuery(function(){
                         end_or_part.lastIndex = 0;
                         for(var ended = empty ? null : end_or_part.exec(after_it); ended; ended = end_or_part.exec(after_it)){
                             var in_part = ended[0] === PART || ended[0] === FILLER;
+                            if(in_part && tag){
+                                var part_stop = after_place + ended.index + 1;
+                                while(hidden_parts.charAt(part_stop) === FILLER) part_stop++;
+                                end_or_part.lastIndex = part_stop - after_place;
+                                if(!ends_tag(part_stop, "")) continue;
+                                stop = part_stop - after_place;
+                                break;
+                            }
                             if(!in_part && ended[0] !== ">" && with_comment_ends(ended[0]) === ended[0]) continue;
                             if(!in_part && !ends_tag(after_place + ended.index + ended[0].length, "")) continue;
                             stop = ended.index;
@@ -2991,6 +3009,13 @@ jQuery(function(){
                         if(!empty && stop === -1) part_rest = last_rest;
                         part_end = rest_ends[end_of_markup] === undefined ? end_of_markup : rest_ends[end_of_markup];
                     } else if(!(empty && open_there && open_there.comment && open_there.text === "")) continue;
+                    if(tag){
+                        kept = kept.filter(function(part){
+                            if(part.start < part_start || part.start >= part_end) return true;
+                            part_end = Math.max(part_end, part.end);
+                            return false;
+                        });
+                    }
                     kept.push({start: part_start, end: part_end, rest: part_rest, comments: [[part_start, end_of_markup]]});
                     hidden_parts = hidden_parts.slice(0, part_start) + PART + new Array(part_end - part_start).join(FILLER) + hidden_parts.slice(part_end);
                 }

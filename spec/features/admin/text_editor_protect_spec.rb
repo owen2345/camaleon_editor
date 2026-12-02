@@ -586,6 +586,11 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       '<p>a </x k="q>" <!-- > b</p><!-- n <% y %> --><p>c</p>',
       "<p>a </x k='q>' <!-- <% y > w %> b</p><p>c</p>",
       '<p>a </x k="<!--mce:protected %3C%25%20x%20%25%3E-->" <% y > <!-- z %> --> b</p><p>c</p>',
+      # A match can hold a "<!--" in an end tag that the match does not end. A browser reads that
+      # "<!--" as text of the end tag. The editor reads the end tag as text, and starts a comment
+      # at that "<!--". Thus the whole end tag is a protected part.
+      '<p>a </x k="<% y > <!-- z %> --> b" r> c</p><p>d</p>',
+      '<p>a </x k="<% y > <!-- z --> %> b" r> c</p><p>d</p>',
       # The editor reads a doctype from "<!DOCTYPE" to the next ">", and drops it. It gets a match
       # as a protect comment, and the ">" of that comment ends the doctype. A browser ends the
       # doctype at the first ">" of the content, also in a match.
@@ -668,6 +673,23 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       content = Array.new(60) { |number| "#{markup}<div><p>text #{number} #{'t' * 40}</p></div>" }.join
 
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
+    # A doctype of the editor with a match is a protected part. It can lie in an end tag, before or
+    # after a "<!--" of that end tag. The protected part of the end tag then takes its place. Such a
+    # doctype can also hold the ">" that ends the end tag.
+    [
+      '<p>a </x k="<!DOCTYPE [w] > <!-- [w] -->" r> b</p><p>c</p>',
+      '<p>a </x k="<!-- [w] --> <!DOCTYPE [w] > c" r> b</p><p>d</p>',
+      '<p>a </x k="<!-- [w] --> <!DOCTYPE [w] > c" <!DOCTYPE [w] r> b</p><p>d</p>'
+    ].each do |content|
+      it "gives back the end tag with a doctype of #{content} as it was written" do
+        set_up_text_editors(%w[both], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /\\[\\w+\\]/g]})
+        JS
+
+        expect(through_the_text_editor(content, id: 'both').delete("\n")).to eq(content)
+      end
     end
 
     # The ">" of the "-->" ends the end tag, and the text after it is text.
