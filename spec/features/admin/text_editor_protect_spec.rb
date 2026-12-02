@@ -663,7 +663,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
 
     # The text of a protect comment in the content can end a comment that starts in a match, as its
-    # "-->" does. The "<" of that text is no "<" of the content.
+    # "-->" does. The "<" of that text does not count as a "<" of the content before the end.
     it 'gives back a comment that starts in a match and that a protect comment text ends as it was written' do
       content = '<p>a <% x <!-- y %> z <!--mce:protected %3C%25%20x%20%25%3E--> b</p><p>c</p>'
 
