@@ -2301,6 +2301,18 @@ jQuery(function(){
                 var kept_parts = e.kept_parts = task_parts;
                 var parts = [], protect_comments = [];
                 var as_written = function(text){ return hidden.as_written(markers.as_written(text, parts), protect_comments); };
+                // A text with each hidden comment as a comment of its marker, for DOMParser. Thus such
+                // a comment ends a comment that holds it, as its "-->" does in the content. The form
+                // with "&lt;" is text for a browser, and stays a marker. ends_comment gives the
+                // markers that are a comment there.
+                var ends_comment = Object.create(null);
+                var with_comment_ends = function(text){
+                    return hidden.as_written(text, protect_comments, function(comment, marker){
+                        if(comment.indexOf("<!--") !== 0) return marker;
+                        ends_comment[marker] = true;
+                        return "<!--" + marker + "-->";
+                    });
+                };
                 // The copy marks each match, also each match after the first of a string or of a pattern
                 // without the "g" flag. Otherwise matches_protected_once skips the first match in a kept
                 // comment, and writes the next match in a comment that this listener did not keep.
@@ -2386,7 +2398,7 @@ jQuery(function(){
                         part = part.slice(skipped.length);
                         marker = markers.marker_for(parts, part);
                     }
-                    var before = function(){ return copy_before(at) + skipped; };
+                    var before = function(){ return copy_before(at) + hidden.as_written(skipped, protect_comments); };
                     // The marker right after the text, and the text of the content after the part.
                     var follower = after.slice(-1) === ">" ? null : markers.at_start(copy.slice(at + found.length));
                     var follower_text = follower ? markers.as_written(follower, parts) : "", ahead = after + follower_text;
@@ -2397,15 +2409,23 @@ jQuery(function(){
                     // part, or its last characters at the start of the part. A comment with no text
                     // also ends at a ">" or a "->" at the start of the part. The first place after
                     // which DOMParser reads the marker outside a comment is the end.
-                    var open = joined || !COMMENT_END_IN_PART.test(part) ? null : open_text(before() + first, marker), closing = null;
+                    //
+                    // A hidden comment in the part is text of the match, and its "-->" ends that
+                    // comment too. hidden_ends gives the place after each such comment.
+                    var hidden_ends = [];
+                    part.replace(hidden.found, function(in_part, letters, place){
+                        if(with_comment_ends(in_part) !== in_part) hidden_ends.push(place + in_part.length);
+                        return in_part;
+                    });
+                    var open = joined || !(hidden_ends.length || COMMENT_END_IN_PART.test(part)) ? null : open_text(before() + first, marker), closing = null;
                     if(open !== null){
-                        var places = [], at_start = /^-?!?>/.exec(part), later = /--!?>/g, place;
+                        var places = hidden_ends, at_start = /^-?!?>/.exec(part), later = /--!?>/g, place;
                         if(at_start) places.push(at_start[0].length);
                         while((place = later.exec(part))) places.push(place.index + place[0].length);
                         places.sort(function(a, b){ return a - b; });
                         for(var p = 0; p < places.length && closing === null; p++){
                             var up_to = part.slice(0, places[p]);
-                            if(browser_comments(before() + first + up_to + marker).join("").indexOf(marker) === -1) closing = up_to;
+                            if(browser_comments(before() + first + with_comment_ends(up_to) + marker).join("").indexOf(marker) === -1) closing = up_to;
                         }
                     }
                     var out = "";
@@ -2471,17 +2491,8 @@ jQuery(function(){
                     if(closing !== null) ends.push({marker: markers.at_start(written[0]), text: open, length: closing.length, own: written[0].length});
                     return out + written[0] + written[1];
                 });
-                // DOMParser reads the copy with each hidden comment as a comment of its marker. Thus
-                // such a comment ends a comment of the content that holds it, as in the content.
-                // The form with "&lt;" is text for a browser, and stays a marker. ends_comment
-                // gives the markers that are a comment there.
-                var ends_comment = Object.create(null);
-                var with_comment_ends = hidden.as_written(copy, protect_comments, function(comment, marker){
-                    if(comment.indexOf("<!--") !== 0) return marker;
-                    ends_comment[marker] = true;
-                    return "<!--" + marker + "-->";
-                });
-                var texts = browser_comments(with_comment_ends).filter(function(text){ return text.search(markers.found) !== -1; });
+                // DOMParser reads the copy with each hidden comment as a comment of its marker.
+                var texts = browser_comments(with_comment_ends(copy)).filter(function(text){ return text.search(markers.found) !== -1; });
                 if(!texts.length && !whole.length && !ends.length && !/<!---?>/.test(copy)) return;
                 // The number of comments of each text in the content.
                 var in_content = Object.create(null), found = [];

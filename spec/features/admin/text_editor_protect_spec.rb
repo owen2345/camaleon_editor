@@ -813,6 +813,14 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
+    # The text of a protect comment in a match also ends a comment that is open before the match. The
+    # comment and the whole match are one protected part.
+    it 'gives back a comment that the text of a protect comment in a match ends as it was written' do
+      content = '<p>a</p><!-- n <% a <!--mce:protected %3C%25%20x%20%25%3E--> b %><p>c</p>'
+
+      expect(through_the_text_editor(content).delete("\n")).to eq(content)
+    end
+
     it 'gives back a comment with two parts and a comment that ends with "--!>" as they were written' do
       content = '<p>a</p><!-- <% x %> and <% y %> --><p>b</p><!-- <% z %> --!><p>c</p>'
 
