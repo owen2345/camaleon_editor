@@ -2193,11 +2193,14 @@ jQuery(function(){
             var as_read = function(text){ return text.replace(/\r\n?/g, "\n").replace(/\0/g, String.fromCharCode(0xFFFD)); };
             // The texts of the comments, as a browser reads the content. The content of a template
             // element is not in the tree of the document, so the walk goes through it too.
-            var browser_comments = function(content){
+            // With instructions, the texts also give each processing instruction, with its name:
+            // a browser can make a node of a processing instruction.
+            var browser_comments = function(content, instructions){
                 var texts = [];
                 var walk = function(node){
                     for(var child = node.firstChild; child; child = child.nextSibling){
                         if(child.nodeType === 8) texts.push(child.data);
+                        if(instructions && child.nodeType === 7) texts.push(child.target + child.data);
                         if(child.nodeName === "TEMPLATE" && child.content) walk(child.content);
                         walk(child);
                     }
@@ -2268,20 +2271,64 @@ jQuery(function(){
                 }
                 return "";
             };
-            // The text of the comment that a browser leaves open at the end of the text, or null.
-            // DOMParser reads the text with the marker after it, as in open_comment.
+            // The markup that a browser leaves open at the end of the text, or null. text gives
+            // the text of that markup. With comment, the markup is a comment, which ends at a
+            // "-->". Other markup ends at the next ">": a comment with no "<!--", for example
+            // from "<!x", and a processing instruction.
             //
-            // A browser starts a comment only at "<!", "<?" or "</". No comment is open when a ">"
+            // DOMParser reads the text with the marker and a ">" after it. That ">" does not end
+            // a comment, so the text of an open comment ends with both. It ends the other
+            // markup, whose text then ends with the marker. A browser drops a processing
+            // instruction that nothing ends, so the read needs that ">".
+            //
+            // A browser starts such markup only at "<!", "<?" or "</". Nothing is open when a ">"
             // comes after the last of them, and an end of a comment comes after the last "<!--".
             // Then DOMParser does not read the text, which saves one read for each match.
-            var open_text = function(text, marker){
+            var open_markup = function(text, marker){
                 var last = text.lastIndexOf("<!--"), start = Math.max(text.lastIndexOf("<!"), text.lastIndexOf("<?"), text.lastIndexOf("</"));
                 if(start === -1 || (text.indexOf(">", start) !== -1 && (last === -1 || COMMENT_END.test(text.slice(last + 4))))) return null;
-                var texts = browser_comments(text + marker);
+                var texts = browser_comments(text + marker + ">", true), end = marker + ">";
                 for(var i = 0; i < texts.length; i++){
-                    if(texts[i].slice(-marker.length) === marker) return texts[i].slice(0, -marker.length);
+                    if(texts[i].slice(-end.length) === end) return {text: texts[i].slice(0, -end.length), comment: true};
+                    if(texts[i].slice(-marker.length) === marker) return {text: texts[i].slice(0, -marker.length), comment: false};
                 }
                 return null;
+            };
+            // The first "<!", "<?" or "</" of a text after its last ">": "<!--" for the start of a
+            // comment, MARKUP for another start, and "" for none. Markup other than a comment ends
+            // at the next ">". Thus such markup can be open at the end of the text only with MARKUP.
+            // After a "<!--", a comment is open there, and no other markup starts in a comment.
+            //
+            // The answer can also be the "<", the "<!" or the "<!-" that ends the text: the text
+            // after it decides. state gives the answer for the text before. Thus each call reads
+            // only the new text.
+            var MARKUP = "markup";
+            var start_after_end = function(state, text){
+                var end = text.lastIndexOf(">");
+                if(end !== -1){
+                    state = "";
+                    text = text.slice(end + 1);
+                }
+                if(state === "<!--" || state === MARKUP) return state;
+                var tail = state + text, at = tail.search(/<[!?\/]/);
+                if(at === -1) return tail.slice(-1) === "<" ? "<" : "";
+                var start = tail.substr(at, 4);
+                return "<!--".indexOf(start) === 0 ? start : MARKUP;
+            };
+            // The comment that a browser leaves open at the end of the text, or null. DOMParser reads
+            // the text with only the marker after it. Thus a comment with no "<!--" is a comment here
+            // too, and a processing instruction is none: a browser drops one that nothing ends.
+            var open_at_end = function(text, marker){
+                var texts = browser_comments(text + marker);
+                for(var i = 0; i < texts.length; i++){
+                    if(texts[i].slice(-marker.length) === marker) return {text: texts[i].slice(0, -marker.length), comment: true};
+                }
+                return null;
+            };
+            // The text of the comment that a browser leaves open at the end of the text, or null.
+            var open_text = function(text, marker){
+                var open = open_markup(text, marker);
+                return open && open.comment ? open.text : null;
             };
             // The "!" and "-" characters at the end of the part, or "". Those characters count only
             // when the text after the part goes on to a ">", as in the end of a comment.
@@ -2386,14 +2433,23 @@ jQuery(function(){
                 // after a save that broke that comment. The "-->" of that text ends the comment.
                 // A hidden comment as a marker hides that end from DOMParser, and the comment
                 // stays open.
-                var written_to = 0, written_copy = "";
+                //
+                // written_tail says whether markup other than a comment can be open at the end of
+                // that copy, as in start_after_end.
+                var written_to = 0, written_copy = "", written_tail = "";
                 var copy_before = function(at){
-                    written_copy += as_code_written(copy.slice(written_to, at));
+                    var text = as_code_written(copy.slice(written_to, at));
+                    written_copy += text;
+                    written_tail = start_after_end(written_tail, text);
                     written_to = at;
                     return written_copy;
                 };
+                // The copy before a place, as this step writes it.
+                var shown_to = 0, shown_copy = "";
                 copy = copy.replace(marker_and_edges, function(found, first, letters, after, at){
                     first = first || "";
+                    shown_copy += copy.slice(shown_to, at);
+                    shown_to = at + found.length;
                     var marker = found.slice(first.length, found.length - after.length), part = markers.as_written(marker, parts);
                     // The marker of the copy and the length of its part. The steps below can cut the part.
                     var own = marker, own_length = part.length;
@@ -2417,20 +2473,42 @@ jQuery(function(){
                     //
                     // A hidden comment in the part is text of the match, and its "-->" ends that
                     // comment too. hidden_ends gives the place after each such comment.
+                    //
+                    // Other markup can be open before the part: a comment with no "<!--", or a
+                    // processing instruction. It ends at a ">" of the part, also with no "--"
+                    // before it.
+                    //
+                    // An earlier match can hide the start of that markup. The copy then shows no
+                    // such markup, and DOMParser reads the text of the part up to that ">" as
+                    // content. Then only a comment counts, with or without a "<!--", and only an
+                    // end of a comment ends it.
                     var hidden_ends = [];
                     part.replace(hidden.found, function(in_part, letters, place){
                         if(with_comment_ends(in_part) !== in_part) hidden_ends.push(place + in_part.length);
                         return in_part;
                     });
-                    var open = joined || !(hidden_ends.length || COMMENT_END_IN_PART.test(part)) ? null : open_text(before() + first, marker), closing = null;
-                    if(open !== null){
-                        var places = hidden_ends, at_start = /^-?!?>/.exec(part), later = /--!?>/g, place;
+                    // The part can end other markup only when it has a ">", and when that markup can
+                    // be open before it. The test of written_tail saves a read of the whole copy for
+                    // each match with a ">".
+                    var can_end = hidden_ends.length || COMMENT_END_IN_PART.test(part);
+                    if(!can_end && !joined && part.indexOf(">") !== -1){
+                        copy_before(at);
+                        var start_there = start_after_end(written_tail, hidden.as_written(skipped, protect_comments) + first);
+                        can_end = start_there === MARKUP || start_there === "<!" || start_there === "<!-";
+                    }
+                    var open = joined || !can_end ? null : open_markup(before() + first, marker), closing = null;
+                    if(open && !open.comment){
+                        var in_copy = open_markup(with_comment_ends(shown_copy) + first, marker);
+                        if(!in_copy || in_copy.comment) open = hidden_ends.length || COMMENT_END_IN_PART.test(part) ? open_at_end(before() + first, marker) : null;
+                    }
+                    if(open){
+                        var places = hidden_ends, at_start = open.comment && /^-?!?>/.exec(part), later = open.comment ? /--!?>/g : />/g, place;
                         if(at_start) places.push(at_start[0].length);
                         while((place = later.exec(part))) places.push(place.index + place[0].length);
                         places.sort(function(a, b){ return a - b; });
                         for(var p = 0; p < places.length && closing === null; p++){
                             var up_to = part.slice(0, places[p]);
-                            if(browser_comments(before() + first + with_comment_ends(up_to) + marker).join("").indexOf(marker) === -1) closing = up_to;
+                            if(browser_comments(before() + first + with_comment_ends(up_to) + marker + ">", true).join("").indexOf(marker) === -1) closing = up_to;
                         }
                     }
                     var out = "";
@@ -2509,7 +2587,8 @@ jQuery(function(){
                         if(from_follower) taken[follower] = from_follower;
                         return [left + head + "<!--" + tail + shown, next];
                     })();
-                    if(closing !== null) ends.push({marker: markers.at_start(written[0]), text: open, length: closing.length, own: written[0].length});
+                    if(closing !== null) ends.push({marker: markers.at_start(written[0]), text: open.comment ? open.text : null, length: closing.length, own: written[0].length});
+                    shown_copy += out + written[0] + written[1];
                     return out + written[0] + written[1];
                 });
                 // DOMParser reads the copy with each hidden comment as a comment of its marker.
@@ -2570,7 +2649,7 @@ jQuery(function(){
                 // comment. Otherwise the editor writes that end as text, for example ">" as "&gt;".
                 tinymce.each(ends, function(end){
                     var at = copy.indexOf(end.marker), to = at - end.length, stop = at + end.own;
-                    var start = started(copy.slice(0, to), end.text);
+                    var start = end.text === null ? -1 : started(copy.slice(0, to), end.text);
                     if(start !== -1){
                         var head = heads[markers.at_start(copy.slice(start + 4))];
                         found.push({start: head ? start - head.length : start, end: stop, rest: "", comments: [[start, at]]});

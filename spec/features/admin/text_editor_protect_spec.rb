@@ -486,6 +486,29 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(answer.delete("\n")).to eq('<p>a &lt;!x <% y --> <!-- z %> --> b</p><p>c</p>')
     end
 
+    # A browser ends "<!x" and "<?x" at the next ">", also at a ">" with no "--" before it. The
+    # comment after that ">" is a comment for a browser, in the match or after it.
+    ['<!x', '<?x'].each do |start|
+      it "gives back a comment that starts in a match after the \">\" that ends a \"#{start}\" as it was written" do
+        answer = through_the_text_editor("<p>a #{start} <% y > <!-- z %> --> b</p><p>c</p>")
+
+        expect(answer.delete("\n")).to eq("<p>a #{start.sub('<', '&lt;')} <% y > <!-- z %> --> b</p><p>c</p>")
+      end
+
+      it "gives back a comment with a match after a match that ends a \"#{start}\" as it was written" do
+        answer = through_the_text_editor("<p>a #{start} <% y > %> <!-- n <% z %> --> b</p><p>c</p>")
+
+        expect(answer.delete("\n")).to eq("<p>a #{start.sub('<', '&lt;')} <% y > %> <!-- n <% z %> --> b</p><p>c</p>")
+      end
+    end
+
+    # A browser that makes a node of a processing instruction ends "<?x" at the ">" of a "-->" too.
+    it 'gives back a match that ends a "<?x" at a "-->" and starts a comment as it was written' do
+      answer = through_the_text_editor('<p>a <?x <% y --> <!-- z %> --> b</p><p>c</p>')
+
+      expect(answer.delete("\n")).to eq('<p>a &lt;?x <% y --> <!-- z %> --> b</p><p>c</p>')
+    end
+
     # A browser ends "<!-->" and "<!--->" at once. The parser of the editor reads a comment from
     # there to the end of the comment of the match. Thus the empty comment is a protected part.
     ['<!-->', '<!--->'].each do |empty|
@@ -838,6 +861,17 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     it 'gives back a comment after a kept comment that follows the start of a match as it was written' do
       set_up_text_editors(%w[ends], 'cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+</g]})')
       content = '<p>@@a@@b<!-- k --><!-- j --> d</p><p>c</p>'
+
+      expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
+    end
+
+    # A browser reads a comment from the "<!" of the first match to the ">" of the next match. The
+    # first match hides that "<!", so the next match stays one part, with its "<!--".
+    it 'gives back a comment after a match that ends a comment whose "<!" a match holds as it was written' do
+      set_up_text_editors(%w[ends], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<!/g, /<%[\\s\\S]*?%>/g]})
+      JS
+      content = '<p>@@b<!<% a <!-- b %> q <!-- n <% z %> --> d</p><p>c</p>'
 
       expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
     end

@@ -118,6 +118,9 @@ page that loads the grid editor, a match also comes back in these places:
   at a `-->` in a match, and it ends `<!-->` and `<!--->` at once. The text after such a comment is
   text, as a browser reads it. An empty comment `<!-->` or `<!--->` before a match also comes back
   as it was written.
+- After markup that ends in the match. A browser ends a comment with no `<!--`, for example from
+  `<!x`, at the next `>`. It also ends the markup from `<?x` there. A match can hold that `>`. A
+  comment after that `>`, in the match or after it, comes back as it was written.
 - In a processing instruction, as it was written, with the whole processing instruction. The editor
   reads a processing instruction from `<?` and a name to the next `?>` or `/>`.
 - At the start or the end of a tag. A match can start with the end of a tag, `>` or `/>`. It can
