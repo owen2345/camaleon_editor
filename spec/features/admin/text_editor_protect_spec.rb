@@ -599,7 +599,12 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       '<p>a</p><!DOCTYPE <% z %>',
       # A browser reads no doctype in a comment or in raw text, and the editor reads none there.
       '<p>a <!-- <!DOCTYPE <% z %> > --> b</p>',
-      '<script><!DOCTYPE <% z %> ></script><p>a</p>'
+      '<script><!DOCTYPE <% z %> ></script><p>a</p>',
+      # The editor reads a CDATA section from "<![CDATA[" to the next "]]>", and writes a comment of
+      # the protect setting in it as text. Thus a CDATA section with a match is one protected part.
+      '<p>a <![CDATA[ <% y %> ]]> b</p><p>c</p>',
+      '<p>a</p><![CDATA[ <% x > y %> ]]><p>c</p>',
+      '<p>a <![CDATA[ k <![CDATA[ <% y %> <!-- z ]]> b</p><p>c</p>'
     ].each do |content|
       it "gives back #{content} as it was written" do
         expect(through_the_text_editor(content).delete("\n")).to eq(content)

@@ -2082,6 +2082,11 @@ jQuery(function(){
             // setting there then comes back escaped. For this reason, a processing instruction that
             // holds a match or a hidden comment becomes one part, with its "<?" and its end.
             //
+            // The editor reads a CDATA section from "<![CDATA[" to the next "]]>", and removes each
+            // "<!--" and "-->" from its text. A comment of the protect setting there then comes back
+            // as text. For this reason, a CDATA section that holds a match or a hidden comment becomes
+            // one part too. cdata_text gives a text as the parser gives the text of a CDATA section.
+            //
             // The parser of the editor reads the marked copy to find each processing instruction.
             // There each marker is a comment of the protect setting with the marker as its text,
             // because the editor gets a comment in that place. A hidden comment in another form is
@@ -2094,8 +2099,12 @@ jQuery(function(){
             // or a "/" that ends the content. Thus the end of the copy is the last end of the search.
             var INSTRUCTION = /^<\?([^\s\/<>]+) ?([\w\W]*?)[?\/]>$/;
             var either = new RegExp(markers.found.source + "|" + hidden.found.source);
+            var cdata_text = function(text){
+                while(/<!--|--!?>/.test(text)) text = text.replace(/<!--|--!?>/g, "");
+                return text;
+            };
             var instructions_kept = function(marked, parts, comments){
-                if(marked.indexOf("<?") === -1 || !either.test(marked)) return marked;
+                if((marked.indexOf("<?") === -1 && marked.indexOf("<![CDATA[") === -1) || !either.test(marked)) return marked;
                 var as_comments = function(text){
                     return hidden.as_written(text.replace(markers.found, "<!--mce:protected $&-->"), comments, function(comment, marker){
                         return comment.indexOf("<!--") === 0 ? "<!--mce:protected " + marker + "-->" : comment;
@@ -2104,6 +2113,17 @@ jQuery(function(){
                 var spans = [];
                 new tinymce.html.SaxParser({
                     validate: false,
+                    cdata: function(text){
+                        var marker = either.exec(text || "");
+                        if(!marker) return;
+                        var at = marked.indexOf(marker[0]), end = marked.indexOf("]]>", at);
+                        for(var start = marked.lastIndexOf("<![CDATA[", at); start !== -1 && end !== -1; start = start > 0 ? marked.lastIndexOf("<![CDATA[", start - 1) : -1){
+                            if(marked.indexOf("]]>", start) !== end) break;
+                            if(cdata_text(as_comments(marked.slice(start + 9, end))) !== text) continue;
+                            spans.push([start, end + 3]);
+                            return;
+                        }
+                    },
                     pi: function(name, text){
                         var marker = either.exec(text || "");
                         if(!marker) return;
