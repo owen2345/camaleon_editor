@@ -2002,8 +2002,8 @@ jQuery(function(){
         // Only a raw write, for example an undo, gives the markup of the editor, where such a comment
         // holds a match. At another write, is_raw is false. The content then holds that comment as
         // text that somebody wrote, and the function gives it back as it is. A protected part of
-        // protected_comments_kept is no such text: that listener wrote it at this write. kept lists
-        // those parts, and the function writes each of them as its match at each write.
+        // protected_comments_kept is no such text: that listener wrote it at a write of this task.
+        // kept lists those parts, and the function writes each of them as its match at each write.
         var hidden_matches = function(editor, hidden, copy, is_raw, kept){
             var places = null;
             // The hidden markers in an attribute value and in the text of a text area or a title, as the
@@ -2281,11 +2281,20 @@ jQuery(function(){
             var comment_end_start = function(part, after){
                 return /^[!-]*>/.test(after) ? /[!-]*$/.exec(part)[0] : "";
             };
+            // The protected parts of each write of one task. insertContent writes two times in one
+            // task: the editor reads the first write, and then writes its markup, with each protected
+            // part. A pattern can have its first match there, for example after the editor adds the
+            // quotation marks of an attribute, and that match can hold a protected part.
+            var task_parts = null;
             editor.on("BeforeSetContent", function(e){
                 if(typeof e.content !== "string") return;
-                // The event gives matches_protected_once the protected parts of this write. Thus that
+                if(!task_parts){
+                    task_parts = [];
+                    Promise.resolve().then(function(){ task_parts = null; });
+                }
+                // The event gives matches_protected_once the protected parts of this task. Thus that
                 // listener can tell them from the text of a protect comment in the content.
-                var kept_parts = e.kept_parts = [];
+                var kept_parts = e.kept_parts = task_parts;
                 var parts = [], protect_comments = [];
                 var as_written = function(text){ return hidden.as_written(markers.as_written(text, parts), protect_comments); };
                 // The copy marks each match, also each match after the first of a string or of a pattern

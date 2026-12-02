@@ -1216,6 +1216,27 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content)).to eq(content)
     end
 
+    # insertContent writes two times in one task: the editor reads the first write, and then writes
+    # its markup. There the span has the quotation marks of its attribute, so the later pattern has
+    # its first match. That match holds the protected part of the comment from the first write.
+    it 'gives back a comment in a later match that only the second write of insertContent has' do
+      set_up_text_editors(%w[two], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /<span class="raw"[^>]*>[\\s\\S]*?<\\/span>/g]})
+      JS
+      answer = page.evaluate_script(<<~JS)
+        (function(){
+          var editor = tinymce.get('two');
+          editor.setContent('<p>a</p>');
+          editor.selection.select(editor.getBody(), true);
+          editor.selection.collapse(false);
+          editor.insertContent('<span class=raw><!-- n <% x %> --></span>');
+          return editor.getContent();
+        })()
+      JS
+
+      expect(answer).to include('<!-- n <% x %> --></span>')
+    end
+
     # A marker of letters takes the place of a match in a copy. The search of a later pattern reads one
     # character in that place, and "\w" does not match it. Thus the later pattern has no match, and
     # the author still sees "[a" and "b]" in the editor.
