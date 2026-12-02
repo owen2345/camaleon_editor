@@ -2211,12 +2211,15 @@ jQuery(function(){
             var markers = match_markers("protectedcomment", true), hidden = match_markers("protectedcommenthidden");
             var sentinels = match_markers("protectedcommenttagend");
             var either = new RegExp(markers.found.source + "|" + hidden.found.source);
+            // The "<!--" and the hidden marker that end the text of a comment.
+            var HIDDEN_END = new RegExp("<!--(" + hidden.found.source + ")$");
             // The start and the end in the copy of the comment with the text "text", or null. The first
             // marker of the text is in the copy only one time. Before that marker, the text is the copy
             // after a "<!--". A text that no "<!--" starts, for example of "<!x>", gives null. After
             // the marker, the text is the copy up to "-->" or "--!>". A browser also ends a comment at the
             // end of the content, after the text or after "-", "--" or "--!". Then open is true.
-            var comment_in = function(copy, text){
+            // With closed, the text holds the end of the comment, and no "-->" comes after it.
+            var comment_in = function(copy, text, closed){
                 var k = text.search(markers.found), before = text.slice(0, k), after = text.slice(k);
                 var at = copy.indexOf(after.match(markers.found)[0]), start = -1;
                 for(var s = at < 4 ? -1 : copy.lastIndexOf("<!--", at - 4); s >= 0; s = s > 0 ? copy.lastIndexOf("<!--", s - 1) : -1){
@@ -2226,6 +2229,7 @@ jQuery(function(){
                 // A CR and a LF in the copy are one LF in the text.
                 for(var end = at + after.length, last = end + after.split("\n").length - 1; end <= last; end++){
                     if(as_read(copy.slice(at, end)) !== after) continue;
+                    if(closed) return {start: start, end: end, open: false};
                     var closing = copy.slice(end).match(/^(?:--!?>|--!?$|-?$)/);
                     if(closing) return {start: start, end: end + closing[0].length, open: closing[0].slice(-1) !== ">"};
                 }
@@ -2469,9 +2473,13 @@ jQuery(function(){
                 });
                 // DOMParser reads the copy with each hidden comment as a comment of its marker. Thus
                 // such a comment ends a comment of the content that holds it, as in the content.
-                // The form with "&lt;" is text for a browser, and stays a marker.
+                // The form with "&lt;" is text for a browser, and stays a marker. ends_comment
+                // gives the markers that are a comment there.
+                var ends_comment = Object.create(null);
                 var with_comment_ends = hidden.as_written(copy, protect_comments, function(comment, marker){
-                    return comment.indexOf("<!--") === 0 ? "<!--" + marker + "-->" : marker;
+                    if(comment.indexOf("<!--") !== 0) return marker;
+                    ends_comment[marker] = true;
+                    return "<!--" + marker + "-->";
                 });
                 var texts = browser_comments(with_comment_ends).filter(function(text){ return text.search(markers.found) !== -1; });
                 if(!texts.length && !whole.length && !ends.length && !/<!---?>/.test(copy)) return;
@@ -2479,10 +2487,16 @@ jQuery(function(){
                 var in_content = Object.create(null), found = [];
                 tinymce.each(browser_comments(has_code ? as_code_written(copy) : e.content), function(text){ in_content[text] = (in_content[text] || 0) + 1; });
                 tinymce.each(texts, function(text){
-                    var comment = comment_in(copy, text), data = as_read(as_written(text));
+                    // A hidden comment can end the comment, as its "-->" does in the content. The
+                    // text then ends with "<!--" and the marker of that comment, and the copy has
+                    // only the marker. The protected part then ends with that hidden comment. In
+                    // the content, the text of the comment does not have that "-->".
+                    var ended = HIDDEN_END.exec(text), by_hidden = !!ended && ends_comment[ended[1]] === true;
+                    var comment = comment_in(copy, by_hidden ? text.slice(0, ended.index) + ended[1] : text, by_hidden), data = as_read(as_written(text));
                     if(!comment) return;
                     comment.rest = "";
                     comment.comments = [[comment.start, comment.end]];
+                    if(by_hidden) data = as_read(as_written(copy.slice(comment.start + 4, comment.end))).slice(0, -3);
                     // A browser drops a "-", a "--" or a "--!" at the end of a comment that nothing
                     // closes. A match can hold those characters, so the copy gives the text of that
                     // comment as it was written. The protected part gets the rest of the end: the
@@ -2498,6 +2512,9 @@ jQuery(function(){
                     // A comment that starts at the "<!--" of a match: the protected part starts with
                     // the match.
                     var head = heads[text.match(markers.found)[0]];
+                    // A comment that starts in a match needs its end before the next "<" of the
+                    // content, and a hidden comment starts with a "<".
+                    if(head && by_hidden) return;
                     if(head && text.search(markers.found) === 0) comment.start -= head.length;
                     in_content[data]--;
                     found.push(comment);
