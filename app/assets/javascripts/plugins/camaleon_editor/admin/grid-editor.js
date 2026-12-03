@@ -2831,22 +2831,86 @@ jQuery(function(){
                 // it. That copy then has a ">" before the marker of that match. open_from gives the
                 // place in the copy after the match that left the markup open, or -1.
                 //
-                // The test of a match reads the copy from the last safe place before it. Otherwise each
-                // such match reads the whole copy before it.
-                var open_from = -1, TAG = /^<(?:\/?[a-z]|!doctype)/i;
-                var with_starts = copy.replace(markers.found, function(marker, letters, at){
+                // One read of DOMParser says for each such start whether a browser reads markup there.
+                // For that read, the copy as it was written gets a probe of text before each start.
+                // The probe starts with U+E000, which is a part of no markup, so the read of the text
+                // around it does not change. A browser reads markup at a probe that is text of an
+                // element with no raw text. Thus the cost does not grow with each such match.
+                //
+                // holds gives the part of each marker, the two characters after it and the start that
+                // the second read shows, or null. For a start, it also gives the length of the text
+                // with the probes before the part. states gives HTML or FOREIGN for a start where a
+                // browser reads markup.
+                //
+                // A browser drops text in content with a frameset. A probe in a CDATA section of an svg
+                // or a math element is text too. There a read of DOMParser from the last safe place
+                // tests the match, as it tests whether markup is open before the match.
+                var open_from = -1, TAG = /^<(?:\/?[a-z]|!doctype)/i, MARK = String.fromCharCode(0xE000);
+                var RAW_TEXT = /^(?:script|style|textarea|title|xmp|iframe|noembed|noframes|plaintext)$/i, HTML = "html", FOREIGN = "foreign";
+                var holds = Object.create(null), probes = [], probed = "", probed_to = 0, states = Object.create(null);
+                // Adds a piece to the text with the probes. last_start and last_comment give the last
+                // "<!", "<?" or "</" and the last "<!--" of that text. The search reads only the piece
+                // and the three characters before it.
+                var seen = "", last_start = -1, last_comment = -1;
+                var add = function(piece){
+                    var text = seen + piece, base = probed.length - seen.length;
+                    var start = Math.max(text.lastIndexOf("<!"), text.lastIndexOf("<?"), text.lastIndexOf("</")), comment = text.lastIndexOf("<!--");
+                    if(start !== -1) last_start = base + start;
+                    if(comment !== -1) last_comment = base + comment;
+                    probed += piece;
+                    seen = text.slice(-3);
+                };
+                copy.replace(markers.found, function(marker, letters, at){
                     var part = as_code_written(marker), tail = part.slice(part.lastIndexOf(">") + 1), start = tail.search(/<[!?\/a-z]/i);
                     var next = copy.substr(at + marker.length, 2).split(">")[0], rest = copy.substr(at + marker.length, 3);
                     var lone = start === -1 && tail.slice(-1) === "<" && /^[!?\/a-z]/i.test(next) && rest !== "!--";
+                    var held = holds[at] = {part: part, next: next, shown: lone ? "<" : start === -1 ? null : tail.slice(start)};
+                    if(held.shown === null) return marker;
+                    add(as_code_written(copy.slice(probed_to, at)));
+                    held.before = probed.length;
+                    held.start = last_start;
+                    held.comment = last_comment;
+                    add(part.slice(0, part.length - held.shown.length) + MARK + sentinels.marker_for(probes, at) + held.shown);
+                    probed_to = at + marker.length;
+                    return marker;
+                });
+                if(probes.length) probed += as_code_written(copy.slice(probed_to));
+                // Whether markup can be open before the part of a match, as the first test of open_markup
+                // says it for the text before that part.
+                var can_be_open_before = function(held){
+                    if(held.start === -1) return false;
+                    var close = probed.indexOf(">", held.start);
+                    return close === -1 || close >= held.before || (held.comment !== -1 && !COMMENT_END.test(probed.slice(held.comment + 4, held.before)));
+                };
+                var text_probes = probes.length > 0 && !/<frameset/i.test(probed);
+                var read_probes = function(node, element){
+                    for(var child = node.firstChild; child; child = child.nextSibling){
+                        if(child.nodeType === 3 && element && child.data.indexOf(MARK) !== -1){
+                            var state = element.namespaceURI !== HTML_ELEMENT ? FOREIGN : RAW_TEXT.test(element.nodeName) ? "" : HTML;
+                            sentinels.as_written(child.data, probes, function(place){
+                                states[place] = state;
+                                return "";
+                            });
+                        }
+                        if(child.nodeName === "TEMPLATE" && child.content) read_probes(child.content, child);
+                        read_probes(child, child);
+                    }
+                };
+                if(text_probes) read_probes(new DOMParser().parseFromString(probed, "text/html"), null);
+                var with_starts = copy.replace(markers.found, function(marker, letters, at){
+                    var held = holds[at], part = held.part, next = held.next, shown = held.shown;
                     var end = open_from !== -1 && copy.slice(open_from, at).indexOf(">") === -1 && part.indexOf(">") !== -1 ? ">" : "";
                     if(end || (open_from !== -1 && copy.slice(open_from, at).indexOf(">") !== -1)) open_from = -1;
-                    if(start === -1 && !lone) return end + marker;
-                    var before = written_before(at);
-                    if(!end && open_markup(before, probe)) return marker;
-                    var shown = lone ? "<" : tail.slice(start), text = before + part + next;
-                    var open = open_markup(text, probe);
-                    var tag = !open && TAG.test(shown + next) && markup_read_after(text.slice(0, text.length - next.length - shown.length), probe);
-                    if(open ? open.comment : !tag) return end + marker;
+                    if(shown === null) return end + marker;
+                    if(!end && can_be_open_before(held) && open_markup(written_before(at), probe)) return marker;
+                    var state = states[at], place = held.before + part.length - shown.length, show;
+                    var in_section = state === FOREIGN && (/^<!\[/.test(shown + next) || probed.lastIndexOf("<![CDATA[", place) > probed.lastIndexOf("]]>", place));
+                    if(text_probes && !in_section) show = !!state && !/^<!--/.test(shown + next) && shown + next !== "</";
+                    else {
+                        var text = written_before(at) + part + next, open = open_markup(text, probe);
+                        show = open ? !open.comment : TAG.test(shown + next) && markup_read_after(text.slice(0, text.length - next.length - shown.length), probe);
+                    }
+                    if(!show) return end + marker;
                     open_from = at + marker.length;
                     return end + marker + shown;
                 });

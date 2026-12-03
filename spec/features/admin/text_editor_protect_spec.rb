@@ -683,9 +683,9 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
-    # A match can hold the start of markup, for example a "</". For each such match, DOMParser
-    # reads the copy before it. That read takes only the text after the last safe place. Otherwise
-    # the time of a write grows with the square of the content, and this write takes many seconds.
+    # A match can hold the start of markup, for example a "</". One read of DOMParser says for each
+    # such match whether a browser reads markup at that start. With one read for each match, the
+    # time of a write grows with the square of the content, and this write takes many seconds.
     it 'writes a long content with many matches that hold the start of markup in a short time' do
       set_up_text_editors(%w[starts], <<~JS)
         cama_get_tinymce_settings({selector: selector, protect: [/\\{\\{[\\s\\S]*?\\}\\}/g]})
@@ -701,6 +701,25 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       JS
 
       expect(read.delete("\n")).to eq(content)
+      expect(milliseconds).to be < 10_000
+    end
+
+    # Content in one svg element has no safe place for a read of DOMParser. With one read of the
+    # whole content for each match, this write takes many seconds too.
+    it 'writes a long svg element with many matches that hold the start of markup in a short time' do
+      set_up_text_editors(%w[starts], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/\\{\\{[\\s\\S]*?\\}\\}/g]})
+      JS
+      content = "<svg>#{'<g><text>a {{ "</" }} b</text></g>' * 4000}</svg>"
+
+      milliseconds = page.evaluate_script(<<~JS, content)
+        (function(markup){
+          var editor = tinymce.get('starts'), start = performance.now();
+          editor.setContent(markup);
+          return performance.now() - start;
+        })(arguments[0])
+      JS
+
       expect(milliseconds).to be < 10_000
     end
 
