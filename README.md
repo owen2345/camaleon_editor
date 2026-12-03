@@ -132,12 +132,13 @@ page that loads the grid editor, a match also comes back in these places:
   tag there, so the whole tag comes back as it was written. Such a start tag that nothing ends gets
   a `>` when a match in it is outside each quoted attribute value. It gets none when another tag
   can start in it, or when a browser reads it in a comment. An open quoted attribute value of that
-  tag gets its quote before the `>`.
+  tag gets its quote before the `>`. Without that `>`, the tag comes back as it was written, and a
+  read removes the closing tags that the editor adds after it.
 - In such a start tag of an element with raw text, for example a script or a text area. A browser
   reads the content after that tag as text, up to the end tag of the element. Thus the tag comes
   back with that text and that end tag, as they were written. Without that end tag, the text goes
-  on to the end of the content, and the content gets the end tag there. The start tag of a
-  `plaintext` element is not kept: that element has no end tag.
+  on to the end of the content, and the content gets the end tag there. A `plaintext` element has
+  no end tag, so its start tag takes the rest of the content.
 - In markup whose start the match holds, when the editor reads the `>` of that markup as text. That
   markup is a tag, a comment with no `<!--` or the markup from `<?`. The editor writes a `>` in text
   as `&gt;`, so that markup comes back as it was written, from the match to its `>`. A start tag of

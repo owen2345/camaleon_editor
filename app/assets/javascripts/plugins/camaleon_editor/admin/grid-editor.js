@@ -2532,6 +2532,8 @@ jQuery(function(){
             // The start tag of an element with raw text, at the start of a text. A browser reads the content
             // after that tag as text, up to the end tag of the element. A plaintext element has no end tag.
             var RAW_TEXT_TAG = /^<(script|style|textarea|title|xmp|iframe|noembed|noframes)[\t\n\f\r \/>]/i;
+            // The start tag of a plaintext element. A browser reads all the content after it as text.
+            var PLAINTEXT_TAG = /^<plaintext[\t\n\f\r \/>]/i;
             // The comment that a browser leaves open at the end of the text, or null. DOMParser reads
             // the text with only the marker after it. Thus a comment with no "<!--" is a comment here
             // too, and a processing instruction is none: a browser drops one that nothing ends.
@@ -2553,6 +2555,22 @@ jQuery(function(){
             // task: the editor reads the first write, and then writes its markup, with each protected
             // part. A pattern can have its first match there, for example after the editor adds the
             // quotation marks of an attribute, and that match can hold a protected part.
+            // Markup that nothing ends goes on to the end of the content, and its part can have no end.
+            // The editor then writes the closing tags of its open elements after that part. A browser
+            // reads those tags as text of the open markup, so the next save reads other content. For
+            // this reason, a read removes the closing tags after such a part. open_texts gives the text
+            // of the last such parts as it was written. The listener is added at init, so that it runs
+            // after the listeners that give other text back, for example a page break separator.
+            var open_texts = [], CLOSING_TAGS = /^(?:\s*<\/[A-Za-z][^<>]*>)*\s*$/;
+            editor.on("init", function(){
+                editor.on("GetContent", function(e){
+                    if(typeof e.content !== "string" || e.format !== "html") return;
+                    tinymce.each(open_texts, function(text){
+                        var at = e.content.lastIndexOf(text);
+                        if(at !== -1 && CLOSING_TAGS.test(e.content.slice(at + text.length))) e.content = e.content.slice(0, at + text.length);
+                    });
+                });
+            });
             var task_parts = null;
             editor.on("BeforeSetContent", function(e){
                 if(typeof e.content !== "string") return;
@@ -3286,6 +3304,7 @@ jQuery(function(){
                         if(start_tag) tag_at = copy_place(place, tail_from + in_tail, true);
                     }
                     var raw_text = start_tag ? RAW_TEXT_TAG.exec(text_there.slice(tail_from + in_tail)) : null;
+                    var plain = start_tag && PLAINTEXT_TAG.test(text_there.slice(tail_from + in_tail));
                     var tag = tag_at !== -1 && !kept.some(function(part){ return part.start < tag_at && part.end > tag_at; });
                     var unread_tag = function(){
                         var holder = markers.at_start(copy.slice(tag_at)), held = as_code_written(holder), head = held.slice(held.lastIndexOf(">") + 1);
@@ -3353,7 +3372,8 @@ jQuery(function(){
                                 });
                                 if(raw_rest !== null) last_rest = raw_rest + end_tag;
                             }
-                            if(!last_rest || (raw_rest && !unread_tag())) continue;
+                            // No end ends a plaintext element: the part goes on to the end of the content.
+                            if(!(plain && !last_rest) && (!last_rest || (raw_rest && !unread_tag()))) continue;
                         }
                         if(end_text === PART || end_text === FILLER){
                             var later_start = after_place + stop, later_part = null;
@@ -3376,7 +3396,8 @@ jQuery(function(){
                             return false;
                         });
                     }
-                    kept.push({start: part_start, end: part_end, rest: part_rest, comments: [[part_start, end_of_markup]]});
+                    // A part of markup that nothing ends, and that gets no end, is open.
+                    kept.push({start: part_start, end: part_end, rest: part_rest, open: !empty && stop === -1 && part_rest === "", comments: [[part_start, end_of_markup]]});
                     hidden_parts = hidden_parts.slice(0, part_start) + PART + new Array(part_end - part_start).join(FILLER) + hidden_parts.slice(part_end);
                 }
                 // A match can hold the start of markup that the editor does not read: a tag, a comment with no
@@ -3420,10 +3441,8 @@ jQuery(function(){
                     var last = end === -1 ? -1 : place_after(from, end - 1 - held.shown.length);
                     var start = rest_starts[at] !== undefined ? rest_starts[at] : at;
                     if(last === -1 || in_match_text(last) || kept.some(function(part){ return part.start <= last && part.end > start; })) return marker;
-                    // A plaintext element has no end tag, so its start tag is not kept.
-                    if(/^<plaintext[\t\n\f\r \/>]/i.test(text)) return marker;
                     var raw = RAW_TEXT_TAG.exec(text);
-                    unread.push({start: start, end: last + 1, rest: "", raw: raw && raw[1]});
+                    unread.push({start: start, end: last + 1, rest: "", raw: raw && raw[1], plain: PLAINTEXT_TAG.test(text)});
                     return marker;
                 });
                 if(unread.length){
@@ -3459,6 +3478,15 @@ jQuery(function(){
                         // the end of the content, where it gets that end tag. DOMParser says whether a browser
                         // reads markup again after that end. A match that holds a part of that end tag gives no
                         // part.
+                        // A plaintext element has no end tag: all the content after its start tag is its text.
+                        // Its part goes on to the end of the content, and has no end.
+                        if(markup.plain){
+                            if(kept.some(function(part){ return part.start < markup.start && part.end > markup.start; })) return;
+                            kept = kept.filter(function(part){ return part.start < markup.start; });
+                            markup.end = copy.length;
+                            markup.open = true;
+                            markup.raw = null;
+                        }
                         if(markup.raw){
                             var raw_text = as_code_written(copy.slice(markup.end)), closing = new RegExp("</" + markup.raw + "[\\t\\n\\f\\r />]", "i").exec(raw_text);
                             var closed = closing ? markup_end(raw_text.slice(closing.index)) : -1;
@@ -3475,7 +3503,7 @@ jQuery(function(){
                             });
                         }
                         unread_to = markup.end;
-                        kept.push({start: markup.start, end: markup.end, rest: markup.rest, comments: [[markup.start, markup.end]]});
+                        kept.push({start: markup.start, end: markup.end, rest: markup.rest, open: !!markup.open, comments: [[markup.start, markup.end]]});
                     });
                 }
                 kept.sort(function(a, b){ return a.start - b.start; });
@@ -3504,6 +3532,11 @@ jQuery(function(){
                     });
                     written += outside(part_written(copy.slice(from, part.end))) + encoded(part.rest);
                     kept_parts.push("<!--mce:protected " + written + "-->");
+                    if(part.open){
+                        var open_text = as_written(copy.slice(part.start, part.end));
+                        if(open_texts.indexOf(open_text) === -1) open_texts.push(open_text);
+                        if(open_texts.length > 16) open_texts.shift();
+                    }
                     content += copy.slice(at, part.start) + kept_parts[kept_parts.length - 1];
                     at = part.end;
                 });

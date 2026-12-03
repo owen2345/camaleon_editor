@@ -869,6 +869,29 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(first, id: 'ends')).to eq(first)
     end
 
+    # Markup that nothing ends, and that gets no end, goes on to the end of the content. The editor
+    # writes the closing tags of its open elements after it, and a read removes them. Otherwise a
+    # browser reads those tags as text of that markup, and the next save reads other content.
+    #
+    # A plaintext element has no end tag: a browser reads all the content after its start tag as
+    # text. Thus that tag takes the rest of the content, and gets no end either.
+    [
+      '<ul><li>x</li><li>@@b<x y="<!-- n [w] c',
+      '<ul><li>x</li><li>@@b<x <!-- n <y [w] c',
+      '<p>a @@b<plaintext <!-- n [w] > c</p><p>d</p>',
+      '<p>a @@b<plaintext [w]>t</p><p>d</p>'
+    ].each do |content|
+      it "gives back the markup that gets no end of #{content} as it was written, also at a second save" do
+        set_up_text_editors(%w[ends], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<[!?\\/]?/g, /\\[\\w+\\]/g]})
+        JS
+        first = through_the_text_editor(content, id: 'ends')
+
+        expect(first.delete("\n")).to eq(content)
+        expect(through_the_text_editor(first, id: 'ends')).to eq(first)
+      end
+    end
+
     # A match can hold the start of markup that the editor does not read: a tag, a comment with no
     # "<!--" or the markup from "<?". The editor then reads the rest of that markup as text, and
     # writes its ">" as "&gt;". Thus that markup is a protected part, from that match to its ">".
