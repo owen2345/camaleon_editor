@@ -869,6 +869,65 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(first, id: 'ends')).to eq(first)
     end
 
+    # A match can hold the start of markup that the editor does not read: a tag, a comment with no
+    # "<!--" or the markup from "<?". The editor then reads the rest of that markup as text, and
+    # writes its ">" as "&gt;". Thus that markup is a protected part, from that match to its ">".
+    context 'with markup whose start a match holds and whose ">" the editor reads as text' do
+      before do
+        set_up_text_editors(%w[unread], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<[!?\\/]?/g, /\\[\\w+\\]/g, /\\{\\{[\\s\\S]*?\\}\\}/g]})
+        JS
+      end
+
+      [
+        '<p>a @@b<x @@c<textarea y>t</p><p>d</p>',
+        '<p>a @@b<x [w] y="<b>"> c</p><p>d</p>',
+        '<p>a @@b<!x y> c</p><p>d</p>',
+        '<p>a @@b<?x y> c</p><p>d</p>',
+        '<p>a @@b</x y [w]> c</p><p>d</p>',
+        '<p>a {{ x <b }} c> d</p><p>e</p>'
+      ].each do |content|
+        it "gives back the markup of #{content} as it was written" do
+          expect(through_the_text_editor(content, id: 'unread').delete("\n")).to eq(content)
+        end
+      end
+
+      # A tag of the content can hold the ">" that ends the markup for a browser. The editor reads
+      # that tag, and gives the content back as it was written. Such content gets no protected
+      # part, so the editor shows its text.
+      it 'shows the text after a match with a "<" when a tag of the content ends that markup' do
+        content = '<p>a {{ if n <b }} yes {{ end }}</p><p>ok</p>'
+        shown, read = page.evaluate_script(<<~JS, content)
+          (function(markup){
+            var editor = tinymce.get('unread');
+            editor.setContent(markup);
+            return [editor.getBody().textContent, editor.getContent().replace(/\\n/g, '')];
+          })(arguments[0])
+        JS
+
+        expect(shown).to include('yes')
+        expect(read).to eq(content)
+      end
+
+      # A browser reads the content after the start tag of an element with raw text as text of that
+      # element. Without the end tag of that element, the tag takes the rest of the content, and
+      # the content gets the end tag.
+      it 'gives back such a start tag of a text area with the content after it and the end tag' do
+        content = '<p>a @@b<textarea [w] y>t</p><p>d</p>'
+        first = through_the_text_editor(content, id: 'unread')
+
+        expect(first.delete("\n")).to eq("#{content}</textarea></p>")
+        expect(through_the_text_editor(first, id: 'unread')).to eq(first)
+      end
+
+      # The editor reads no element at such a start tag, so it drops the end tag of that element.
+      it 'gives back such a start tag as it was written, without the end tag of its element' do
+        content = '<p>a @@b<b [w]>bold</b> c</p><p>d</p>'
+
+        expect(through_the_text_editor(content, id: 'unread').delete("\n")).to eq('<p>a @@b<b [w]>bold c</p><p>d</p>')
+      end
+    end
+
     # The text of a protect comment in the content can end a comment before the end tag. That text
     # has the last ">" before the end tag.
     it 'gives back a "<!--" in an end tag after the text of a protect comment as it was written' do
@@ -2037,10 +2096,13 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(elements_and_content(content, 'p')).to eq([1, content])
     end
 
-    # The comment of the second match is in the tag, outside a quoted value, and its ">" ends the tag.
-    # Thus the first match keeps its "<", and the editor shows no element.
+    # The comment of the second match is in the tag, outside a quoted value, and its ">" ends the tag
+    # for the editor. Thus the first match keeps its "<", and the editor shows no element. The tag
+    # is a protected part, from the first match to its ">", and comes back as it was written.
     it 'gives back a match that ends with a "<" before a name as it was written when a later match breaks that tag' do
-      expect(elements_and_content('<p>@@a<em @@b< >c</p>', 'em')).to eq([0, '<p>@@a<em @@b< &gt;c</p>'])
+      content = '<p>@@a<em @@b< >c</p>'
+
+      expect(elements_and_content(content, 'em')).to eq([0, content])
     end
 
     it 'gives back a comment with a match after a match that starts with the ">" of a tag as it was written' do

@@ -138,6 +138,11 @@ page that loads the grid editor, a match also comes back in these places:
   back with that text and that end tag, as they were written. Without that end tag, the text goes
   on to the end of the content, and the content gets the end tag there. The start tag of a
   `plaintext` element is not kept: that element has no end tag.
+- In markup whose start the match holds, when the editor reads the `>` of that markup as text. That
+  markup is a tag, a comment with no `<!--` or the markup from `<?`. The editor writes a `>` in text
+  as `&gt;`, so that markup comes back as it was written, from the match to its `>`. A start tag of
+  an element with raw text also takes the text of that element, as the item before says. The editor
+  reads no element at such a start tag, so it does not keep the end tag of that element.
 - Before the `>` that ends markup with such a `<!--`. That `>` can be in the match, also in a
   `-->`, or in the text `<!--mce:protected …-->`. A `>` in a quoted attribute value does not end
   an end tag, also before the match or before the `<!--`. Such markup other than a start tag comes
@@ -182,9 +187,10 @@ Limits:
   comment starts in the content, and the limit above does not apply. When the match holds that `<`
   or that `!`, the limit above applies. With only the `<` in the content, the editor writes that
   `<` in text as `&lt;` when the match is code.
-- A match in a tag, outside a quoted attribute value, breaks the tag. A match that holds a `<` and
-  more than the first characters of a tag name is code for the editor. Thus a `>` after such a match
-  is text, and a tag that starts in the match is no tag.
+- A match in a tag, outside a quoted attribute value, breaks the tag when the content holds the `<`
+  of that tag. A match that holds a `<` and more than the first characters of a tag name is code for
+  the editor. Thus a tag that starts in the match is no element in the editor. The editor does not
+  keep the end tag of that element.
 - A match that starts in a tag and holds its `>` breaks the tag when another match is in that tag
   before it. That other match can also hold only the start of the tag.
 - A match can hold the `?>` that ends a processing instruction, with text before and after it.
