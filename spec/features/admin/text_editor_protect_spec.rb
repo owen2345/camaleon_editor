@@ -1216,6 +1216,24 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
     end
 
+    # A match can also hold the start of a tag with a "<!--": the "</" of an end tag, or the "<" of
+    # a start tag. The second read shows that start too. A later match can hold the ">" that ends
+    # the tag.
+    [
+      '<p>a @@b</x y <!-- n [w] > c</p><!-- k <% y %> --><p>d</p>',
+      '<p>a @@b<x <!-- n [w] > c</p><!-- k <% y %> --><p>d</p>',
+      '<p>a @@b</x <!-- n <% z > w %> c</p><!-- k [w] --><p>d</p>',
+      '<p>a @@b<x <!-- n <% z > w %> c</p><!-- k [w] --><p>d</p>'
+    ].each do |content|
+      it "gives back the comment after the tag whose start a match holds of #{content}" do
+        set_up_text_editors(%w[ends], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<[!?\\/]?/g, /<%[\\s\\S]*?%>/g, /\\[\\w+\\]/g]})
+        JS
+
+        expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
+      end
+    end
+
     # A browser reads the text from "<?" to the next ">" as one comment. A "<!--" in that text starts
     # no comment.
     context 'with a match that holds a "<!--" after "<?"' do

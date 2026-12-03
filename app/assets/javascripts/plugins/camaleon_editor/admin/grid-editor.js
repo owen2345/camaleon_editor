@@ -2821,26 +2821,32 @@ jQuery(function(){
                 // text of a later comment. A match can also hold only the "<" or the "</" of that
                 // start, so the test reads the two characters after the match too.
                 //
+                // A match can also hold the start of a tag: an end tag with a name, a doctype or a
+                // start tag. A browser makes no node of a tag that the text leaves open. Thus TAG
+                // tests the start, and DOMParser says whether a browser reads markup there.
+                //
                 // A later match can hold the ">" that ends that markup, with no ">" of the copy before
                 // it. That copy then has a ">" before the marker of that match. open_from gives the
                 // place in the copy after the match that left the markup open, or -1.
                 //
                 // The test of a match reads the copy from the last safe place before it. Otherwise each
                 // such match reads the whole copy before it.
-                var open_from = -1;
+                var open_from = -1, TAG = /^<(?:\/?[a-z]|!doctype)/i;
                 var with_starts = copy.replace(markers.found, function(marker, letters, at){
-                    var part = as_code_written(marker), tail = part.slice(part.lastIndexOf(">") + 1), start = tail.search(/<[!?\/]/);
+                    var part = as_code_written(marker), tail = part.slice(part.lastIndexOf(">") + 1), start = tail.search(/<[!?\/a-z]/i);
                     var next = copy.substr(at + marker.length, 2).split(">")[0], rest = copy.substr(at + marker.length, 3);
-                    var lone = start === -1 && tail.slice(-1) === "<" && /^[!?\/]/.test(next) && rest !== "!--";
-                    var ends = open_from !== -1 && copy.slice(open_from, at).indexOf(">") === -1 && part.indexOf(">") !== -1 ? ">" : "";
-                    if(ends || (open_from !== -1 && copy.slice(open_from, at).indexOf(">") !== -1)) open_from = -1;
-                    if(start === -1 && !lone) return ends + marker;
+                    var lone = start === -1 && tail.slice(-1) === "<" && /^[!?\/a-z]/i.test(next) && rest !== "!--";
+                    var end = open_from !== -1 && copy.slice(open_from, at).indexOf(">") === -1 && part.indexOf(">") !== -1 ? ">" : "";
+                    if(end || (open_from !== -1 && copy.slice(open_from, at).indexOf(">") !== -1)) open_from = -1;
+                    if(start === -1 && !lone) return end + marker;
                     var before = written_before(at);
-                    if(!ends && open_markup(before, probe)) return marker;
-                    var open = open_markup(before + part + next, probe);
-                    if(!open || open.comment) return ends + marker;
+                    if(!end && open_markup(before, probe)) return marker;
+                    var shown = lone ? "<" : tail.slice(start), text = before + part + next;
+                    var open = open_markup(text, probe);
+                    var tag = !open && TAG.test(shown + next) && markup_read_after(text.slice(0, text.length - next.length - shown.length), probe);
+                    if(open ? open.comment : !tag) return end + marker;
                     open_from = at + marker.length;
-                    return ends + marker + (lone ? "<" : tail.slice(start));
+                    return end + marker + shown;
                 });
                 var with_marker = function(text){ return text.search(markers.found) !== -1; };
                 var texts = browser_comments(with_comment_ends(copy)).filter(with_marker);
