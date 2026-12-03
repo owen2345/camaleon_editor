@@ -1658,11 +1658,14 @@ jQuery(function(){
                     editor.serializer.addNodeFilter(names[n], markup_filter);
                 }
             };
-            editor.on("SetContent", function(e){
+            // SettleSetContent gives the document of a round of protected_comments_kept.
+            var filters_added = function(e, body){
                 if(typeof e.content === "string" && !part_written.test(e.content)) return;
                 special_names_filtered();
-                names_filtered(editor.getBody());
-            });
+                names_filtered(body);
+            };
+            editor.on("SetContent", function(e){ filters_added(e, editor.getBody()); });
+            editor.on("SettleSetContent", function(e){ filters_added(e, e.body); });
             editor.on("PreProcess", function(e){ guards_added(e.node); });
             // The filter for data-mce-object leaves each match in the text of media content as a
             // comment with the guard in its name. Only that filter writes such a comment.
@@ -2642,7 +2645,7 @@ jQuery(function(){
             // The editor gives no content when its body holds only one empty paragraph. An element of a
             // kept tag can be that paragraph: the read then gives the tag and its end tag.
             editor.on("GetContent", function(e){
-                var only = e.content === "" && e.format === "html" && editor.getBody().children.length === 1 && editor.getBody().firstElementChild;
+                var body = e.settle_body || editor.getBody(), only = e.content === "" && e.format === "html" && body.children.length === 1 && body.firstElementChild;
                 var tag = only && !only.children.length && !/\S/.test(only.textContent) && kept_tags[only.getAttribute("data-mce-kept-tag")];
                 if(tag) e.content = tag.text + "</" + tag.name + ">";
             });
@@ -2736,8 +2739,8 @@ jQuery(function(){
                 });
             });
             var task_parts = null;
-            editor.on("BeforeSetContent", function(e){
-                if(typeof e.content !== "string") return;
+            var kept_written = function(e){
+                if(typeof e.content !== "string") return false;
                 if(!task_parts){
                     task_parts = [];
                     Promise.resolve().then(function(){ task_parts = null; });
@@ -3961,6 +3964,76 @@ jQuery(function(){
                     at = part.end;
                 });
                 e.content = as_written(content + copy.slice(at));
+                return any_shown || any_given || literal.length > 0 || kept.some(function(part){ return part.element || part.tag_name || part.open || part.rest; });
+            };
+            // The editor repairs content that is not well formed, and a read writes each kept tag as it
+            // was written. The next write can then read other content: for example, the editor gives an
+            // end tag to an element that had none. For this reason, a read goes through the next write
+            // and the next read before it gives its result. It gives the first content that such a round
+            // gives back as it is, after at most three rounds. Without such content, it gives the
+            // content of the editor.
+            //
+            // Only content with markup that the editor and a browser read in different ways needs a round.
+            // A match holds the start of that markup or lies in it, or the content has a kept tag, a tag
+            // that tag_ends_given_back gave back, or a part that is open or that gets an end. kept_written
+            // says whether a write found such markup. A comment with a match needs no round.
+            //
+            // A round triggers the events of a write and of a read with the settle property. It reads
+            // the content into a document that is not the document of the editor, as the editor does
+            // at a write. The SettleSetContent event gives that document to the listeners that change the
+            // document after a write. unsettled says whether the last write needs a round. settled_from
+            // and settled_to give the last content of the editor and its result, so that a read with no
+            // change of the editor runs no round.
+            var unsettled = false, settling = false, settled_from = null, settled_to = null;
+            editor.on("BeforeSetContent", function(e){
+                var kept_some = kept_written(e) === true;
+                if(e.settle || e.format === "raw" || typeof e.content !== "string") return;
+                unsettled = e.selection ? unsettled || kept_some : kept_some;
+            });
+            var next_read = function(content){
+                var set = editor.fire("BeforeSetContent", {content: content, format: "html", set: true, settle: true});
+                if(typeof set.content !== "string") return content;
+                if(set.content.length === 0 || /^\s+$/.test(set.content)) return "";
+                var body = editor.getDoc().implementation.createHTMLDocument("").body;
+                var parsed = editor.parser.parse(set.content, {isRootContent: true, insert: true});
+                set.content = tinymce.trim(new tinymce.html.Serializer({validate: editor.validate}, editor.schema).serialize(parsed));
+                body.innerHTML = set.content;
+                editor.fire("SettleSetContent", {content: set.content, body: body});
+                var get = {format: "html", get: true, getInner: true, settle: true, settle_body: body};
+                // The editor gives no content for one empty block.
+                var block = editor.getParam("force_p_newlines", false) ? "p" : editor.getParam("forced_root_block", "p") || "";
+                var empty = new RegExp("^(<" + block + "[^>]*>(&nbsp;|&#160;|\\s|\xA0|<br \\/>|)<\\/" + block + ">[\r\n]*|<br \\/>[\r\n]*)$");
+                get.content = tinymce.trim(editor.serializer.serialize(body, get).replace(empty, ""));
+                return editor.fire("GetContent", get).content;
+            };
+            // The matches and the number of protect comments of a content. A round can lose a match, where
+            // the editor reads the content of the first read in another way. The read then gives the
+            // content of the editor, so that it loses no match that the editor still has.
+            var matches_in = function(content){
+                var comments = [], matches = [];
+                markers.marked(hidden.marked(content, [PROTECTED_COMMENT], comments), patterns, matches, [hidden], true);
+                return comments.length + " " + matches.sort().join(String.fromCharCode(1));
+            };
+            editor.on("init", function(){
+                editor.on("GetContent", function(e){
+                    if(settling || !unsettled || e.settle || e.selection || e.format !== "html" || typeof e.content !== "string" || editor.settings.encoding === "xml") return;
+                    if(e.content !== settled_from){
+                        var content = e.content, stable = false;
+                        settling = true;
+                        try {
+                            for(var round = 0; round < 3 && !stable; round++){
+                                var next = next_read(content);
+                                stable = next === content;
+                                content = next;
+                            }
+                        } finally {
+                            settling = false;
+                        }
+                        settled_from = e.content;
+                        settled_to = stable && typeof content === "string" && matches_in(content) === matches_in(e.content) ? content : e.content;
+                    }
+                    e.content = settled_to;
+                });
             });
         }
 
@@ -4020,14 +4093,14 @@ jQuery(function(){
                     if(spellings.length && typeof e.content === "string") e.content = as_written(e.content);
                 });
             });
-            editor.on("SetContent", function(){
+            var tokens_written = function(body){
                 if(!spellings.length) return;
-                var raw_text = editor.schema.getSpecialElements(), roots = [editor.getBody()], images = [], node, i;
+                var raw_text = editor.schema.getSpecialElements(), roots = [body], images = [], node, i;
                 // The content of a template element is not in the tree of the document. For this
                 // reason, the walk also goes through the content of each template that it finds.
                 for(var r = 0; r < roots.length; r++){
                     // elements, texts and comments
-                    var walker = editor.getDoc().createTreeWalker(roots[r], 1 | 4 | 128, null, false);
+                    var walker = roots[r].ownerDocument.createTreeWalker(roots[r], 1 | 4 | 128, null, false);
                     while((node = walker.nextNode())){
                         if(node.nodeType === 1){
                             if(node.nodeName === "TEMPLATE" && node.content) roots.push(node.content);
@@ -4070,7 +4143,10 @@ jQuery(function(){
                     }
                     if(!text.data) text.parentNode.removeChild(text);
                 }
-            });
+            };
+            // SettleSetContent gives the document of a round of protected_comments_kept.
+            editor.on("SetContent", function(){ tokens_written(editor.getBody()); });
+            editor.on("SettleSetContent", function(e){ tokens_written(e.body); });
         }
 
         // An undo level holds the markup of the editor's document, not a read of its content. When

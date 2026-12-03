@@ -1088,6 +1088,22 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         end
       end
 
+      # The editor repairs content that is not well formed, and a read writes a kept tag as it was
+      # written. A read gives the content that the next write and read give back, so that a second
+      # save changes nothing.
+      [
+        '<li [w]><p><li [w]>',
+        '<ul>"<b [w]><span [w]><b><p [w]>',
+        '@@b<</x><a href="u" [w]>@@b<b [w]><a href="u" [w]>text <i>[w]'
+      ].each do |content|
+        it "gives each match and the same content at the second save of #{content}" do
+          first = through_the_text_editor(content, id: 'element')
+
+          expect(first.scan(/@@b<|\[w\]/).size).to eq(content.scan(/@@b<|\[w\]/).size)
+          expect(through_the_text_editor(first, id: 'element')).to eq(first)
+        end
+      end
+
       # The schema of the editor does not hold each element. The tag of such an element stays a
       # protected part, and so does the end tag that the editor would drop.
       ['<p>a <x [w] y>t</x> c</p>', '<p>a @@b<x <!-- n [w] > c</x> e</p>'].each do |content|

@@ -184,6 +184,11 @@ page that loads the grid editor, a match also comes back in these places:
   the `?>`, or end with the `?>`. It can also hold only the `<` or the `>`, or only the `?` before
   the `>`. Those characters stay in the content, as the start and the end of a tag do.
 
+The editor repairs content that is not well formed, and a tag that it does not read comes back as
+it was written. The next write can then read other content. For this reason, a read of content
+with such markup gives the content that the next write and read give back. Thus a second save
+changes nothing. The read gives the content of the editor when the other content loses a match.
+
 A match also comes back after an undo. With more than one pattern, a pattern does not match in a
 match of an earlier pattern. A match that holds a match of an earlier pattern comes back as it was
 written, with that match.
@@ -205,8 +210,7 @@ Limits:
   `<` in text as `&lt;` when the match is code.
 - The editor shows no element for some tags with a match outside a quoted attribute value. Its
   schema does not hold the element, or the editor moves, repeats or drops it. Such a tag and the
-  end tag of its element still come back as they were written. In content that the editor repairs,
-  the read can change one more time at the second save.
+  end tag of its element still come back as they were written.
 - A match that starts in a tag and holds its `>` breaks the tag when another match is in that tag
   before it. That other match can also hold only the start of the tag.
 - A match can hold the `?>` that ends a processing instruction, with text before and after it.
