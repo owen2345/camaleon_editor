@@ -771,6 +771,38 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(answer.delete("\n")).to eq('<p>a</p></x <!-- [w]>')
     end
 
+    # A match can hold the "<" of a start tag with a "<!--". Such a start tag that nothing ends gets
+    # a ">" too. Otherwise the first closing tag that the editor adds ends the tag, and the next
+    # save adds that closing tag again.
+    {
+      '<p>a</p>@@b<x <!-- n [w] c' => '<p>a</p>@@b<x <!-- n [w] c>',
+      '<p>a</p>@@b<x [w] y="<!-- n [w] c' => '<p>a</p>@@b<x [w] y="<!-- n [w] c">',
+      '<ul><li>x</li><li>@@b<x <!-- n [w] c' => '<ul><li>x</li><li>@@b<x <!-- n [w] c></li></ul>'
+    }.each do |content, read|
+      it "gives back the start tag that nothing ends of #{content} with a \">\", also at a second save" do
+        set_up_text_editors(%w[ends], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<[!?\\/]?/g, /\\[\\w+\\]/g]})
+        JS
+        first = through_the_text_editor(content, id: 'ends')
+
+        expect(first.delete("\n")).to eq(read)
+        expect(through_the_text_editor(first, id: 'ends')).to eq(first)
+      end
+    end
+
+    # With each match in a quoted attribute value, the editor reads a tag when the start tag has its
+    # end. It can then drop that tag with its matches at the next save. Thus such a start tag gets
+    # no end.
+    ['<p>a</p>@@b<x y="<!-- n [w] c', '<p>a</p>@@b<a href="<!-- n [w] -->"'].each do |content|
+      it "gives back the start tag that nothing ends of #{content} with no end" do
+        set_up_text_editors(%w[ends], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<[!?\\/]?/g, /\\[\\w+\\]/g]})
+        JS
+
+        expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
+      end
+    end
+
     # The text of a protect comment in the content can end a comment before the end tag. That text
     # has the last ">" before the end tag.
     it 'gives back a "<!--" in an end tag after the text of a protect comment as it was written' do

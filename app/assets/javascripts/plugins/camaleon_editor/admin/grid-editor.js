@@ -3164,8 +3164,17 @@ jQuery(function(){
                     //
                     // A match can also hold the "<" of a start tag. The editor then reads no tag there,
                     // and starts a comment at a "<!--" in that tag, as in an end tag. Thus that tag is a
-                    // protected part too, from that match. A start tag that nothing ends gets no ">": a
-                    // browser drops it.
+                    // protected part too, from that match.
+                    //
+                    // A start tag that nothing ends gets a ">", as an end tag does. Otherwise the first
+                    // closing tag that the editor adds ends it, and the next save adds that closing tag
+                    // again.
+                    //
+                    // The tag gets that end only when the editor reads no tag there with it. For that, a
+                    // match or a comment of the protect setting must lie outside each quoted attribute
+                    // value. No other tag can start in the tag either. Otherwise the editor reads a tag at
+                    // the next save, and can drop it with its matches. unread_tag tests that, with a ">"
+                    // in the place of each match.
                     //
                     // A protected part can lie in that markup, for example a doctype of the editor. That
                     // part can hold the ">" that ends the markup. Otherwise the search for that ">" goes
@@ -3179,6 +3188,15 @@ jQuery(function(){
                         if(start_tag) tag_at = copy_place(place, tail_from + in_tail, true);
                     }
                     var tag = tag_at !== -1 && !kept.some(function(part){ return part.start < tag_at && part.end > tag_at; });
+                    var unread_tag = function(){
+                        var holder = markers.at_start(copy.slice(tag_at)), held = as_code_written(holder), head = held.slice(held.lastIndexOf(">") + 1);
+                        var other = false, rest = copy.slice(tag_at + holder.length).replace(markers.found, function(marker){
+                            other = other || /<[a-z0-9:._-]*$/i.test(as_code_written(marker));
+                            return ">";
+                        });
+                        if(other || /<[a-z]/i.test(rest)) return false;
+                        return markup_end(head.slice(head.search(/<[a-z]/i)) + hidden.as_written(rest, protect_comments)) !== -1;
+                    };
                     if(!tag && markup === -1 && !empty) continue;
                     var ends_tag = function(to, rest){ return !tag || markup_read_after(written_before(to) + rest, probe); };
                     if(tag || (open_there && !open_there.comment && markup !== -1)){
@@ -3222,8 +3240,8 @@ jQuery(function(){
                             end_text = ended[0];
                             break;
                         }
-                        // A quoted attribute value can be open at the end of an end tag that nothing
-                        // ends. The part then gives that end tag the quote before the ">".
+                        // A quoted attribute value can be open at the end of a tag that nothing ends. The
+                        // part then gives that tag the quote before the ">".
                         var last_rest = "";
                         if(!empty && stop === -1){
                             tinymce.each([">", "\">", "'>"], function(rest){
@@ -3242,7 +3260,7 @@ jQuery(function(){
                             continue;
                         }
                         if(!empty) end_of_markup = stop === -1 ? copy.length : after_place + stop + end_text.length;
-                        if(!empty && stop === -1 && !start_tag && !in_browser_comment(part_start)) part_rest = last_rest;
+                        if(!empty && stop === -1 && !(start_tag && !unread_tag()) && !in_browser_comment(part_start)) part_rest = last_rest;
                         part_end = match_end(end_of_markup);
                     } else if(!(empty && open_there && open_there.comment && open_there.text === "") || in_match_text(place)) continue;
                     if(tag){
