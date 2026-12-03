@@ -1695,6 +1695,36 @@ jQuery(function(){
         // The first character of a probe of text for DOMParser. It is a part of no markup, so the read of
         // the text around the probe does not change.
         var TEXT_PROBE = String.fromCharCode(0xE000);
+        // The probes of a text at which a browser reads markup, or null when no probe can say that.
+        // Each probe is TEXT_PROBE and a sentinel, and DOMParser reads the text. A browser reads markup
+        // at a probe that is text of an element with no raw text. In a CDATA section, the text after
+        // the probe starts with a "<" and the start of a name, and a browser reads no markup there.
+        // Text nodes that follow each other count as one text, because a browser can split a long
+        // text. A browser drops text in content with a frameset, and in a template after a col
+        // element: the function then gives null.
+        var RAW_TEXT_ELEMENT = /^(?:script|style|textarea|title|xmp|iframe|noembed|noframes|plaintext)$/i;
+        var probes_in_markup = function(probed, found){
+            if(/<frameset/i.test(probed) || (/<template/i.test(probed) && /<col/i.test(probed))) return null;
+            var reads = Object.create(null);
+            var walk = function(node, element){
+                for(var child = node.firstChild, data = ""; child; child = child.nextSibling){
+                    if(child.nodeType === 3 && element){
+                        data += child.data;
+                        if(child.nextSibling && child.nextSibling.nodeType === 3) continue;
+                        var raw = element.namespaceURI === "http://www.w3.org/1999/xhtml" && RAW_TEXT_ELEMENT.test(element.nodeName);
+                        if(!raw && data.indexOf(TEXT_PROBE) !== -1) data.replace(found, function(sentinel, letters, from){
+                            if(!/^<[!?\/a-z]/i.test(data.substr(from + sentinel.length, 2))) reads[sentinel] = true;
+                            return sentinel;
+                        });
+                        data = "";
+                    }
+                    if(child.nodeName === "TEMPLATE" && child.content) walk(child.content, child);
+                    walk(child, child);
+                }
+            };
+            walk(new DOMParser().parseFromString(probed, "text/html"), null);
+            return reads;
+        };
         var match_markers = function(name, as_text){
             var letters = "mce" + name + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "");
             var prefix = letters + "q", text_prefix = "0" + letters + "w";
@@ -2441,10 +2471,12 @@ jQuery(function(){
             // state gives the place in the end tag: the tag name (T), before an attribute name (B), an
             // attribute name (A), after an attribute name (F), before an attribute value (V), or an
             // unquoted attribute value (U).
-            var markup_end = function(text){
-                if(text.charAt(1) === "!") return text.indexOf(">") + 1 || -1;
+            //
+            // tag_walk reads a tag up to the place upto. It gives the place after the ">" that ends the tag
+            // before that place, or -1, and whether that place is in a quoted attribute value.
+            var tag_walk = function(text, upto){
                 var state = "T", quote = "";
-                for(var i = text.charAt(1) === "/" ? 2 : 1; i < text.length; i++){
+                for(var i = text.charAt(1) === "/" ? 2 : 1; i < upto; i++){
                     var character = text.charAt(i);
                     if(quote){
                         if(character !== quote) continue;
@@ -2452,7 +2484,7 @@ jQuery(function(){
                         state = "B";
                         continue;
                     }
-                    if(character === ">") return i + 1;
+                    if(character === ">") return [i + 1, false];
                     var space = /[\t\n\f\r ]/.test(character);
                     if(state === "V"){
                         if(character === "\"" || character === "'") quote = character;
@@ -2464,8 +2496,12 @@ jQuery(function(){
                     else if(character === "=" && (state === "A" || state === "F")) state = "V";
                     else if(state !== "T") state = "A";
                 }
-                return -1;
+                return [-1, quote !== ""];
             };
+            var markup_end = function(text){
+                return text.charAt(1) === "!" ? text.indexOf(">") + 1 || -1 : tag_walk(text, text.length)[0];
+            };
+            var in_quoted_value = function(text, place){ return tag_walk(text, place)[1]; };
             // The places of a text where an end tag with a name or a doctype can start.
             var tag_starts = function(text){
                 var places = [];
@@ -3030,7 +3066,78 @@ jQuery(function(){
                     var shown_texts = browser_comments(with_comment_ends(with_starts)).filter(with_marker);
                     texts = shown_texts.concat(texts.filter(function(text){ return shown_texts.indexOf(text) === -1; }));
                 }
-                if(!texts.length && !whole.length && !ends.length && !any_shown && !/<!---?>/.test(copy) && !COMMENT_START_IN_MARKUP.test(copy) && !COMMENT_START_AFTER_QUOTE.test(copy) && copy.indexOf("<!DOCTYPE") === -1) return;
+                // The place in the copy of a place in the text after "from" as it was written, or -1 for a
+                // place in a match or in the text of a protect comment.
+                var next_marker = new RegExp(either.source, "g");
+                var place_after = function(from, written_place){
+                    var longer = 0;
+                    next_marker.lastIndex = from;
+                    for(var marker = next_marker.exec(copy); marker; marker = next_marker.exec(copy)){
+                        var start = marker.index - from + longer, length = as_code_written(marker[0]).length;
+                        if(written_place < start) break;
+                        if(written_place < start + length) return -1;
+                        longer += length - marker[0].length;
+                    }
+                    return from + written_place - longer;
+                };
+                // The markup that starts with the text "lead" and goes on in the copy from the place "from":
+                // the place after its ">" and its text as it was written, or null. A tag ends at the first
+                // ">" outside a quoted attribute value, and other markup at the first ">". A ">" in a match
+                // or in the text of a protect comment gives null. The search reads the copy in steps, so that
+                // each call does not write the whole rest of the copy.
+                var markup_extent = function(from, lead){
+                    for(var step = 256, text = "", end = -1, all = false; end === -1 && !all; step *= 2){
+                        var cut = from + step >= copy.length ? -1 : copy.indexOf(">", from + step);
+                        all = cut === -1;
+                        text = lead + as_code_written(all ? copy.slice(from) : copy.slice(from, cut + 1));
+                        end = /^<\/?[a-z]/i.test(text) ? markup_end(text) : text.indexOf(">") + 1 || -1;
+                    }
+                    var last = end === -1 ? -1 : place_after(from, end - 1 - lead.length);
+                    return last === -1 ? null : {end: last + 1, text: text};
+                };
+                // A match can lie in markup whose start the content shows: a tag, a comment with no "<!--" or
+                // the markup from "<?". The parser of the editor ends a tag at the comment of a match outside
+                // a quoted attribute value, and it reads other such markup as text. Thus the rule for markup
+                // that the editor does not read, below, also takes that markup. A match in a quoted attribute
+                // value of a tag needs no part: protected_parts_kept gives it back.
+                //
+                // The search goes back from each match over the starts of markup in the copy, and takes the
+                // first start whose markup holds the match. It reads at most eight starts and 4096 characters
+                // for each match. DOMParser then says, with a probe of text before each start, where a browser
+                // reads markup. Without that read, DOMParser reads the copy before each start.
+                var literal = [], starts_read = Object.create(null);
+                copy.replace(markers.found, function(marker, letters, at){
+                    for(var start = copy.lastIndexOf("<", at), tries = 0; start !== -1 && tries < 8 && at - start < 4096; start = start > 0 ? copy.lastIndexOf("<", start - 1) : -1){
+                        if(!/^<[!?\/A-Za-z]/.test(copy.substr(start, 2)) || copy.substr(start, 4) === "<!--") continue;
+                        tries++;
+                        // Markup with no quote and no match before its first ">" ends at that ">".
+                        var close = copy.indexOf(">", start);
+                        if(close !== -1 && close < at && !/["\x27]/.test(copy.slice(start, close)) && !either.test(copy.slice(start, close))) continue;
+                        var read = starts_read[start] || (starts_read[start] = {extent: markup_extent(start, ""), listed: false});
+                        if(!read.extent || read.extent.end <= at) continue;
+                        var in_tag = /^<\/?[a-z]/i.test(read.extent.text);
+                        if(!read.listed && !(in_tag && in_quoted_value(read.extent.text, as_code_written(copy.slice(start, at)).length))){
+                            read.listed = true;
+                            literal.push({start: start, end: read.extent.end, text: read.extent.text});
+                        }
+                        break;
+                    }
+                    return marker;
+                });
+                if(literal.length){
+                    var literal_probes = [], literal_text = "", literal_to = 0;
+                    literal.sort(function(a, b){ return a.start - b.start; });
+                    tinymce.each(literal, function(markup){
+                        markup.probe = sentinels.marker_for(literal_probes, "");
+                        literal_text += as_code_written(copy.slice(literal_to, markup.start)) + TEXT_PROBE + markup.probe;
+                        literal_to = markup.start;
+                    });
+                    var literal_reads = probes_in_markup(literal_text + as_code_written(copy.slice(literal_to)), sentinels.found);
+                    literal = tinymce.grep(literal, function(markup){
+                        return literal_reads ? literal_reads[markup.probe] === true : markup_read_after(written_before(markup.start), probe);
+                    });
+                }
+                if(!texts.length && !whole.length && !ends.length && !any_shown && !literal.length && !/<!---?>/.test(copy) && !COMMENT_START_IN_MARKUP.test(copy) && !COMMENT_START_AFTER_QUOTE.test(copy) && copy.indexOf("<!DOCTYPE") === -1) return;
                 // The number of comments of each text in the content.
                 var in_content = Object.create(null), found = [];
                 tinymce.each(browser_comments(has_code ? as_code_written(copy) : e.content), function(text){ in_content[text] = (in_content[text] || 0) + 1; });
@@ -3416,35 +3523,20 @@ jQuery(function(){
                 // A tag ends at the first ">" outside a quoted attribute value, and other markup at the first
                 // ">". A ">" in a later match needs no part either: the editor gets that match as a comment.
                 var unread = [];
-                // The place in the copy of a place in the text after "from" as it was written, or -1 for a
-                // place in a match or in the text of a protect comment.
-                var place_after = function(from, written_place){
-                    var longer = 0;
-                    each_marker.lastIndex = from;
-                    for(var marker = each_marker.exec(copy); marker; marker = each_marker.exec(copy)){
-                        var start = marker.index - from + longer, length = as_code_written(marker[0]).length;
-                        if(written_place < start) break;
-                        if(written_place < start + length) return -1;
-                        longer += length - marker[0].length;
-                    }
-                    return from + written_place - longer;
-                };
                 copy.replace(markers.found, function(marker, letters, at){
-                    var held = holds[at], from = at + marker.length;
-                    if(!held || !held.show || in_match_text(at)) return marker;
-                    for(var step = 256, text = "", end = -1, whole = false; end === -1 && !whole; step *= 2){
-                        var cut = from + step >= copy.length ? -1 : copy.indexOf(">", from + step);
-                        whole = cut === -1;
-                        text = held.shown + as_code_written(whole ? copy.slice(from) : copy.slice(from, cut + 1));
-                        end = /^<\/?[a-z]/i.test(text) ? markup_end(text) : text.indexOf(">") + 1 || -1;
-                    }
-                    var last = end === -1 ? -1 : place_after(from, end - 1 - held.shown.length);
-                    var start = rest_starts[at] !== undefined ? rest_starts[at] : at;
-                    if(last === -1 || in_match_text(last) || kept.some(function(part){ return part.start <= last && part.end > start; })) return marker;
-                    var raw = RAW_TEXT_TAG.exec(text);
-                    unread.push({start: start, end: last + 1, rest: "", raw: raw && raw[1], plain: PLAINTEXT_TAG.test(text)});
+                    var held = holds[at], extent = held && held.show && !in_match_text(at) ? markup_extent(at + marker.length, held.shown) : null;
+                    if(extent) unread.push({start: rest_starts[at] !== undefined ? rest_starts[at] : at, end: extent.end, text: extent.text});
                     return marker;
                 });
+                tinymce.each(literal, function(markup){ if(!in_match_text(markup.start)) unread.push(markup); });
+                unread = tinymce.grep(unread, function(markup){
+                    var raw = RAW_TEXT_TAG.exec(markup.text);
+                    markup.rest = "";
+                    markup.raw = raw && raw[1];
+                    markup.plain = PLAINTEXT_TAG.test(markup.text);
+                    return !in_match_text(markup.end - 1) && !kept.some(function(part){ return part.start < markup.end && part.end > markup.start; });
+                });
+                unread.sort(function(a, b){ return a.start - b.start; });
                 if(unread.length){
                     var ends_list = [], pieces = [], view = "", read_to = 0, text_ends = Object.create(null);
                     tinymce.each(kept, function(part){ pieces.push([part.start, part.end, "<!--mce:protected-->"]); });
@@ -3461,15 +3553,50 @@ jQuery(function(){
                     });
                     view = (view + copy.slice(read_to)).replace(markers.found, function(marker){ return "<!--mce:protected " + marker + "-->"; });
                     var text_end = new RegExp(">(" + sentinels.found.source + ")", "g");
+                    // The editor also changes the content when it drops the tag that holds that ">". The parser
+                    // gives no callback for an end tag that no open element has, so the text after that tag
+                    // follows a text. The editor also drops a start tag of an element that its schema does not
+                    // hold. The text after such a tag starts with the sentinel.
+                    //
+                    // The parser can also end a tag at the comment of a match, outside a quoted attribute value.
+                    // It then gives that comment as an attribute of the tag, and the editor drops the match with
+                    // that attribute. in_read_tag gives those matches, and markup that holds one of them counts.
+                    //
+                    // A ">" in the raw text of an element that the editor reads does not count.
+                    var before = "", in_read_tag = Object.create(null);
+                    var other = function(){ before = "other"; };
                     new tinymce.html.SaxParser({
                         validate: false,
+                        start: function(name, attributes){
+                            for(var a = 0; a < attributes.length; a++){
+                                (attributes[a].name + " " + (attributes[a].value || "")).replace(markers.found, function(marker){
+                                    in_read_tag[marker] = true;
+                                    return marker;
+                                });
+                            }
+                            before = editor.schema.getElementRule(name.toLowerCase()) ? "start" : "dropped";
+                        },
+                        end: other,
+                        comment: other,
+                        cdata: other,
+                        doctype: other,
+                        pi: other,
                         text: function(value, raw){
+                            var first = sentinels.at_start(value);
                             if(!raw) value.replace(text_end, function(found, sentinel){
                                 text_ends[sentinel] = true;
                                 return found;
                             });
+                            if(!raw && first && (before === "text" || before === "dropped")) text_ends[first] = true;
+                            before = "text";
                         }
                     }, editor.schema).parse(hidden.as_written(view, protect_comments));
+                    tinymce.each(unread, function(markup){
+                        copy.slice(markup.start, markup.end).replace(markers.found, function(marker){
+                            if(in_read_tag[marker]) text_ends[markup.sentinel] = true;
+                            return marker;
+                        });
+                    });
                     var unread_to = 0;
                     tinymce.each(unread, function(markup){
                         if(!text_ends[markup.sentinel] || markup.start < unread_to) return;

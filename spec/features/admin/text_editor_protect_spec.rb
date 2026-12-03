@@ -951,6 +951,41 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       end
     end
 
+    # A match can also lie in markup whose start the content shows, outside a quoted attribute
+    # value. The parser of the editor ends a tag at the comment of that match, and the editor
+    # drops the match with that tag. It reads other such markup as text. Thus that markup is a
+    # protected part too.
+    context 'with a match in markup that the editor does not read' do
+      before do
+        set_up_text_editors(%w[shown], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<[!?\\/]?/g, /\\[\\w+\\]/g]})
+        JS
+      end
+
+      [
+        '<p>a <img [w] src="x.png"> c</p>',
+        '<p>a <br [w]> c</p>',
+        '<p>a <x y="1" [w] z=\'>\' q> c</p>',
+        '<p>a <!x [w] y> c</p><p>d</p>',
+        '<p>a <?x [w] y> c</p><p>d</p>',
+        '<p>a </x y [w]> c</p><p>d</p>',
+        '<p>a <textarea [w]>t</textarea> c</p>',
+        '<p>a <style [w]>.x{}</style> c</p>'
+      ].each do |content|
+        it "gives back the markup of #{content} as it was written" do
+          expect(through_the_text_editor(content, id: 'shown').delete("\n")).to eq(content)
+        end
+      end
+
+      # The editor drops a tag of an element that its schema does not hold. Such a tag can hold the
+      # ">" that ends the markup for a browser. The markup is then a protected part up to that ">".
+      it 'gives back markup whose ">" is in a tag that the editor drops as it was written' do
+        content = '<p>a @@b<x [w] <my-tag>t</p>'
+
+        expect(through_the_text_editor(content, id: 'shown').delete("\n")).to eq(content)
+      end
+    end
+
     # The text of a protect comment in the content can end a comment before the end tag. That text
     # has the last ">" before the end tag.
     it 'gives back a "<!--" in an end tag after the text of a protect comment as it was written' do
