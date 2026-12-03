@@ -2090,9 +2090,10 @@ jQuery(function(){
                 place.lead = place.part.slice(0, length);
                 // The match can start a new token of the tag: white space, a "/", a "=" or a quote comes
                 // before it, outside a quoted value. Its part in the tag is then code, for example "<%= x %>": the
-                // editor would read it as attributes of the tag, and drop them.
+                // editor would read it as attributes of the tag, and drop them. A part with a "<" is code
+                // too, also right after a name.
                 var before = copy.slice(copy.lastIndexOf("<", place.at), place.at);
-                place.code = !end_tag && /[\t\n\f\r \/="']$/.test(before) && !in_open_value(before);
+                place.code = !end_tag && !in_open_value(before) && (/[\t\n\f\r \/="']$/.test(before) || place.lead.indexOf("<") !== -1);
                 if(places.indexOf(place) === -1) places.push(place);
                 more = true;
             });

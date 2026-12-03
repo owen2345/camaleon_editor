@@ -1026,7 +1026,9 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         '<p data-x=<%= a %>>c</p>',
         '<p>a <img <%= attrs %> src="x.png" /> c</p>',
         '<ul><li <%= li %>>one</li><li>two</li></ul>',
-        '<p>a <b {{ a > b }}>bold</b> c</p>'
+        '<p>a <b {{ a > b }}>bold</b> c</p>',
+        # The code can follow a name with no white space.
+        '<p>a <i x<% y %>>d</i> c</p>'
       ].each do |content|
         it "gives back the tag of #{content} as it was written, also at a second save" do
           first = through_the_text_editor(content, id: 'code')
