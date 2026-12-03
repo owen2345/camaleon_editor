@@ -1200,6 +1200,24 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         end
       end
 
+      # An attribute of a kept tag can hold a match in its value. The element of the editor gets that
+      # attribute, with the match as a comment of the protect setting. A change of the value keeps
+      # each match that the new value still holds, as it was written.
+      it 'gives back a match in the value of an attribute that the editor changed' do
+        changed = page.evaluate_script(<<~JS, '<p>a <a [w] href="/p?x=[w]&y=1" class="k [w]">link</a> c</p>')
+          (function(markup){
+            var editor = tinymce.get('element');
+            editor.setContent(markup);
+            var link = editor.getBody().querySelector('a');
+            editor.dom.setAttrib(link, 'class', link.getAttribute('class') + ' m');
+            return [editor.getBody().querySelectorAll('a[href]').length, editor.getContent()];
+          })(arguments[0])
+        JS
+
+        expect(changed).to eq([1, '<p>a <a [w] href="/p?x=[w]&y=1" class="k [w] m">link</a> c</p>'])
+        expect(through_the_text_editor(changed[1], id: 'element')).to eq(changed[1])
+      end
+
       # The schema of the editor does not hold each element. The tag of such an element stays a
       # protected part, and so does the end tag that the editor would drop.
       ['<p>a <x [w] y>t</x> c</p>', '<p>a @@b<x <!-- n [w] > c</x> e</p>'].each do |content|

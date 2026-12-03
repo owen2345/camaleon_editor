@@ -2656,11 +2656,11 @@ jQuery(function(){
             // editor.
             var kept_tags = Object.create(null), tag_ids = Object.create(null), tag_count = 0, tags_read = null;
             var tag_prefix = Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "t";
-            var tag_id = function(text, name, closed, tag_at, masked){
+            var tag_id = function(text, name, closed, tag_at, masked, matches){
                 var key = (closed ? "1" : "0") + tag_at + " " + text + " " + masked;
                 if(tag_ids[key] === undefined){
                     tag_ids[key] = tag_prefix + tag_count++;
-                    kept_tags[tag_ids[key]] = {text: text, name: name, closed: closed, tag_at: tag_at, masked: masked, read: null};
+                    kept_tags[tag_ids[key]] = {text: text, name: name, closed: closed, tag_at: tag_at, masked: masked, matches: matches, read: null};
                 }
                 return tag_ids[key];
             };
@@ -2681,7 +2681,9 @@ jQuery(function(){
             var read_of = function(node){
                 var read = {name: node.name, attributes: Object.create(null)};
                 tinymce.each(node.attributes || [], function(attribute){
-                    if(!/^data-mce-/.test(attribute.name)) read.attributes[attribute.name] = attribute.value === undefined ? "" : String(attribute.value);
+                    if(/^data-mce-/.test(attribute.name)) return;
+                    // A comment of the protect setting in a value counts as its match.
+                    read.attributes[attribute.name] = String(attribute.value === undefined ? "" : attribute.value).replace(PROTECTED, function(comment, part){ return unescape(part); });
                 });
                 return read;
             };
@@ -2718,13 +2720,35 @@ jQuery(function(){
                 var written = tag.text.slice(tag.tag_at), read = tag_attributes(tag.masked.length === written.length ? tag.masked : written);
                 var was = tag.read, edits = [], added = "", names = Object.create(null), name;
                 var encode = tinymce.html.Entities.getEncodeFunc(editor.settings.entity_encoding || "named", editor.settings.entities);
+                // A changed value with the matches that the tag had in that attribute. A match that the new
+                // value still holds stays as it was written. The value gets the quotation mark that no such
+                // match holds. When the matches hold both marks, a match with the mark of the value is
+                // encoded.
+                var value_text = function(held, value){
+                    var pieces = [], from = 0, double = false, single = false;
+                    for(var h = 0; h < held.length; h++){
+                        var found = held[h] ? value.indexOf(held[h], from) : -1;
+                        if(found === -1) continue;
+                        pieces.push(value.slice(from, found), held[h]);
+                        double = double || held[h].indexOf("\"") !== -1;
+                        single = single || held[h].indexOf("'") !== -1;
+                        from = found + held[h].length;
+                    }
+                    pieces.push(value.slice(from));
+                    var quote = double && !single ? "'" : "\"", text = "";
+                    for(var p = 0; p < pieces.length; p++){
+                        var piece = p % 2 && pieces[p].indexOf(quote) === -1 ? pieces[p] : encode(pieces[p], true);
+                        text += quote === "'" ? piece.replace(/'/g, "&#39;") : piece;
+                    }
+                    return quote + text + quote;
+                };
                 for(name in was.attributes) names[name] = true;
                 for(name in now.attributes) names[name] = true;
                 for(name in names){
                     var value = now.attributes[name], span = null;
                     if(value === was.attributes[name]) continue;
                     for(var s = 0; s < read.spans.length && !span; s++) if(read.spans[s].name === name) span = read.spans[s];
-                    var text = value === undefined ? "" : "\"" + encode(value, true) + "\"";
+                    var text = value === undefined ? "" : value_text((tag.matches && tag.matches[name]) || [], value);
                     if(value === undefined){
                         if(span) edits.push([span.start - /[\t\n\f\r ]*$/.exec(written.slice(0, span.start))[0].length, span.end, ""]);
                     } else if(!span) added += " " + name + "=" + text;
@@ -3754,11 +3778,18 @@ jQuery(function(){
                     if(!named || name === "br" || !editor.schema.getElementRule(name)) return null;
                     var read_tag = new DOMParser().parseFromString("<template>" + (markup.read_as || markup.lead + copy.slice(markup.from, markup.end)) + "</template>", "text/html").querySelector("template").content.firstElementChild;
                     if(!read_tag || read_tag.localName !== name) return null;
-                    var element = {name: named[1], at: markup.at, from: markup.from, lead: markup.lead, attributes: "", short: !!editor.schema.getShortEndedElements()[name], code: markup.code ? [markup.code_at, markup.code_length] : null};
+                    var element = {name: named[1], at: markup.at, from: markup.from, lead: markup.lead, attributes: "", short: !!editor.schema.getShortEndedElements()[name], code: markup.code ? [markup.code_at, markup.code_length] : null, matches: Object.create(null)};
                     for(var a = 0; a < read_tag.attributes.length; a++){
                         var attribute = read_tag.attributes[a];
-                        if(!/^[A-Za-z][A-Za-z0-9_:.\-]*$/.test(attribute.name) || /^(?:on|data-mce-)/i.test(attribute.name) || either.test(attribute.name + " " + attribute.value)) continue;
-                        element.attributes += " " + attribute.name + "=\"" + attribute.value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + "\"";
+                        if(!/^[A-Za-z][A-Za-z0-9_:.\-]*$/.test(attribute.name) || /^(?:on|data-mce-)/i.test(attribute.name) || either.test(attribute.name) || attribute.value.search(hidden.found) !== -1) continue;
+                        // A match in the value is a comment of the protect setting there, as in the value of each
+                        // other element. matches gives the matches of each such attribute as they were written.
+                        var held = [], value = attribute.value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+                        element.attributes += " " + attribute.name + "=\"" + value.replace(markers.found, function(marker){
+                            held.push(as_written(marker));
+                            return "<!--mce:protected " + escape(as_written(marker)) + "-->";
+                        }) + "\"";
+                        if(held.length) element.matches[attribute.name.toLowerCase()] = held;
                     }
                     return element;
                 };
@@ -3965,7 +3996,7 @@ jQuery(function(){
                     var letters = function(length){ return new Array(length + 1).join("x"); }, in_tag = copy.slice(tag.from, part.end);
                     if(tag.code) in_tag = in_tag.slice(0, tag.code[0] - tag.from) + letters(tag.code[1]) + in_tag.slice(tag.code[0] - tag.from + tag.code[1]);
                     var masked = tag.lead + in_tag.replace(next_marker, function(marker){ return letters(part_written(marker).length); });
-                    tag.id = tag_id(head + tag.lead + part_written(copy.slice(tag.from, part.end)), tag.name, !!part.end_tag, head.length, masked);
+                    tag.id = tag_id(head + tag.lead + part_written(copy.slice(tag.from, part.end)), tag.name, !!part.end_tag, head.length, masked, tag.matches);
                     tag.placed = "<" + tag.name + " data-mce-kept-tag=\"" + tag.id + "\"" + tag.attributes + ">" + (tag.short ? "" : "<!--mce:protected -->");
                 };
                 tinymce.each(kept, place_element);
