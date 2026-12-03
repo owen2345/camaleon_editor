@@ -93,13 +93,24 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     expect(through_the_text_editor(content)).to eq(content)
   end
 
-  it 'gives back a part in an attribute value with the encoding of an attribute value' do
+  # The editor writes each value in double quotation marks. A value with a part that holds such a
+  # mark gets single quotation marks.
+  it 'gives back a part in an attribute value as it was written' do
     part = %(<% x "y" <b> %>)
     answer = through_the_text_editor(%(<p><a title='#{part}' href="/x">a</a></p>))
 
-    expect(answer).to eq('<p><a title="&lt;% x &quot;y&quot; &lt;b&gt; %&gt;" href="/x">a</a></p>')
+    expect(answer).to eq(%(<p><a title='#{part}' href="/x">a</a></p>))
     # the part does not end the value, and adds no element
     expect(as_a_browser_reads(answer, 'a', 'title')).to eq([part, 2])
+  end
+
+  # The editor encoded a ">" of a match in a value, and the next save encoded the "&" of that text.
+  it 'gives back code in an attribute value as it was written, also at a second save' do
+    content = %(<p><a title="<%= t('a > b') %>" href="<%= url %>">x</a></p>)
+    first = through_the_text_editor(content)
+
+    expect(first).to eq(content)
+    expect(through_the_text_editor(first)).to eq(first)
   end
 
   # A page can let a text editor keep template elements. The content of a template is not in the
@@ -110,7 +121,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     JS
     answer = through_the_text_editor(%(<template><span title="<% x %>">a</span></template>), id: 'templates')
 
-    expect(answer.delete("\n")).to eq('<p><template><span title="&lt;% x %&gt;">a</span></template></p>')
+    expect(answer.delete("\n")).to eq('<p><template><span title="<% x %>">a</span></template></p>')
   end
 
   # A browser keeps the letter case of an attribute name of an svg element (viewBox). The parser of
@@ -121,7 +132,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     JS
     answer = through_the_text_editor(%(<p><svg viewBox="<% box %>">a</svg></p>), id: 'drawings')
 
-    expect(answer).to eq('<p><svg viewbox="&lt;% box %&gt;">a</svg></p>')
+    expect(answer).to eq('<p><svg viewbox="<% box %>">a</svg></p>')
   end
 
   # In an svg, a title is not raw text. A browser reads the comment of the part as a comment node,
@@ -143,7 +154,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     )
 
     expect(answer.delete("\n")).to eq(
-      '<p style="&lt;% css %&gt;">a</p><p style="color: &lt;% C %&gt;; text-align: center">b</p>' \
+      '<p style="<% css %>">a</p><p style="color: <% C %>; text-align: center">b</p>' \
       '<p style="color: red;">c</p>'
     )
   end
@@ -158,11 +169,12 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       })()
     JS
 
-    expect(answer).to eq('<p style="&lt;% css %&gt;">a</p>')
+    expect(answer).to eq('<p style="<% css %>">a</p>')
   end
 
-  # A read with no_events gives no PreProcess event.
-  it 'gives back a part in an attribute value at a read with no_events' do
+  # A read with no_events gives no PreProcess and no PostProcess event. The serializer encodes the
+  # part there.
+  it 'gives back a part in an attribute value encoded at a read with no_events' do
     answer = page.evaluate_script(<<~JS)
       (function(){
         var editor = tinymce.get('protected');
@@ -187,14 +199,14 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       })()
     JS
 
-    expect(answer).to eq('<p>a<span data-inserted="&lt;% y %&gt;">b</span></p>')
+    expect(answer).to eq('<p>a<span data-inserted="<% y %>">b</span></p>')
   end
 
   # The media plugin shows an iframe as a preview element, and makes the iframe again at a read.
   it 'gives back a part in an attribute value of an iframe that the media plugin shows' do
     answer = through_the_text_editor(%(<p><iframe src="<% url %>"></iframe></p>))
 
-    expect(answer).to eq('<p><iframe src="&lt;% url %&gt;"></iframe></p>')
+    expect(answer).to eq('<p><iframe src="<% url %>"></iframe></p>')
   end
 
   # The live preview of an iframe holds the iframe, and the media plugin takes the width and the
@@ -202,7 +214,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
   it 'gives back a part in the width and the height of an iframe that the media plugin shows' do
     answer = through_the_text_editor(%(<p><iframe width="<% w %>" height="<% h %>" src="/x"></iframe></p>))
 
-    expect(answer).to eq('<p><iframe src="/x" width="&lt;% w %&gt;" height="&lt;% h %&gt;"></iframe></p>')
+    expect(answer).to eq('<p><iframe src="/x" width="<% w %>" height="<% h %>"></iframe></p>')
   end
 
   # The media plugin shows no preview for a media element in a data-ephox-embed-iri element. There a
@@ -247,8 +259,8 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       )
 
       expect(answer.delete("\n")).to eq(
-        '<p><iframe style="&lt;% css %&gt;" src="/x"></iframe></p>' \
-        '<p><video style="color: &lt;% C %&gt;" width="300" height="150"><source src="a.mp4" /></video></p>'
+        '<p><iframe style="<% css %>" src="/x"></iframe></p>' \
+        '<p><video style="color: <% C %>" width="300" height="150"><source src="a.mp4" /></video></p>'
       )
     end
 
@@ -393,10 +405,10 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
-    it 'gives back the part in an attribute value with the encoding of an attribute value' do
+    it 'gives back the part in an attribute value as it was written' do
       answer = through_the_text_editor(%(<p title="<% <!-- pagebreak --> %>">a</p>))
 
-      expect(answer).to eq('<p title="&lt;% &lt;!-- pagebreak --&gt; %&gt;">a</p>')
+      expect(answer).to eq('<p title="<% <!-- pagebreak --> %>">a</p>')
     end
 
     # The media plugin keeps the content of a video escaped in an attribute of the preview element.
@@ -1958,10 +1970,11 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content).delete("\n")).to eq(content)
     end
 
-    it 'gives back a comment in an attribute value with the encoding of an attribute value' do
+    # The editor encodes the text of the value, and the match stays as it was written.
+    it 'gives back a match in the text of a comment in an attribute value as it was written' do
       answer = through_the_text_editor('<p title="<!-- <% x %> -->">a</p>')
 
-      expect(answer).to eq('<p title="&lt;!-- &lt;% x %&gt; --&gt;">a</p>')
+      expect(answer).to eq('<p title="&lt;!-- <% x %> --&gt;">a</p>')
     end
 
     # escape() keeps letters, digits and "@*_+-./". The protect setting writes the matches after the
@@ -2013,7 +2026,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     it 'gives back a match in text, in an attribute value and in a comment as before the change' do
       answer = after_an_undo('<p>a <% x %> b</p><p title="<% y %>">t</p><!-- note <% z %> -->')
 
-      expect(answer.delete("\n")).to eq('<p>a <% x %> b</p><p title="&lt;% y %&gt;">t</p><!-- note <% z %> -->')
+      expect(answer.delete("\n")).to eq('<p>a <% x %> b</p><p title="<% y %>">t</p><!-- note <% z %> -->')
     end
 
     # escape() keeps letters, digits and "@*_+-./". A pattern of only such characters can match again
@@ -2476,10 +2489,9 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       end
 
       it 'gives back a match with a ">" in a quoted attribute value as one part' do
-        content = '<p title="{{ a &gt; b }}">c</p>'
+        content = '<p title="{{ a > b }}">c</p>'
 
-        expect(elements_and_content_with('[/\{\{[\s\S]*?\}\}/g]', '<p title="{{ a > b }}">c</p>',
-                                         'p[title]')).to eq([1, content])
+        expect(elements_and_content_with('[/\{\{[\s\S]*?\}\}/g]', content, 'p[title]')).to eq([1, content])
       end
     end
 

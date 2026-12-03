@@ -107,8 +107,9 @@ page that loads the grid editor, a match also comes back in these places:
 
 - In raw text, as it was written. Raw text is the text of a script, a style, a text area or a
   similar element.
-- In an attribute value, with the encoding of an attribute value. Thus a quote or a `<` in the
-  match cannot end the value.
+- In an attribute value, as it was written. The editor writes each value in double quotation
+  marks. A value with a match that holds a double quotation mark, and with no match that holds a
+  single one, gets single quotation marks.
 - In the content of a media element that the editor shows as a preview, as it was written. With
   `media_filter_html: true`, a match in an attribute value there comes back encoded.
 - In a comment, as it was written, with the whole comment. A comment can also start at a `<!--` in
@@ -250,6 +251,9 @@ Limits:
 - With `media_filter_html: true`, the media plugin writes each style attribute of media content
   again. A match that is a whole declaration then comes back as the escaped comment, and a match
   in a color value comes back in lowercase.
+- A read with `no_events` gives back a match in an attribute value with the encoding of an
+  attribute value, for example `&lt;% x %&gt;`. That read has no `PostProcess` event, and the
+  editor encodes each value.
 - With `media_filter_html: true`, a read with `no_events` gives back a match in the text of media
   content encoded, for example `&lt;% x %&gt;`. That read has no `PostProcess` event, and the media
   plugin encodes the text after the filters of the grid editor. A comment with text there stays a

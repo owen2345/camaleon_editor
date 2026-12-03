@@ -1417,6 +1417,9 @@ jQuery(function(){
         // as it encodes all attribute values. Thus a quote or a "<" in the match cannot end the value
         // or add markup.
         var PROTECTED = /<!--mce:protected ([\w@*+\-.\/%]*)-->/g;
+        // For each editor, the function that writes the tokens of protected_parts_kept in a text as
+        // their matches.
+        var value_tokens = new WeakMap();
         // protected_comments_kept writes each character of a comment that it keeps as a "%" code, also
         // each "-" of its "<!--". escape() keeps "-", so the part of a match never holds this code.
         var KEPT_COMMENT = "%2D";
@@ -1441,11 +1444,44 @@ jQuery(function(){
                     return encode ? encode(unescape(part)) : unescape(part);
                 });
             };
-            var attributes_put_back = function(node){
+            // The serializer writes each attribute value encoded, so a match there came back encoded: code
+            // such as "<%= x %>" was no code any more, and a match with a ">" changed at each save. For
+            // this reason, a read writes a token of letters in the place of each match in a value. After
+            // the read, PostProcess writes each match as it was written in the place of its token. The
+            // value gets the quotation mark that no match in it holds.
+            // A read with no_events or in the tree format gives no PostProcess. There the match goes
+            // back at once, and the serializer encodes it.
+            var values = [], value_guard = "mcevalue" + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "v";
+            var value_token = new RegExp(value_guard + "(\\d+)x", "g");
+            var attributes_put_back = function(node, args){
+                var later = args && !args.no_events && args.format !== "tree";
                 for(var i = 0; i < node.attributes.length; i++){
                     var attribute = node.attributes[i];
-                    if(attribute.value.indexOf("<!--mce:protected ") !== -1) node.attr(attribute.name, put_back(attribute.value, PROTECTED));
+                    if(attribute.value.indexOf("<!--mce:protected ") === -1) continue;
+                    node.attr(attribute.name, later ? attribute.value.replace(PROTECTED, function(comment, part){
+                        return value_guard + (values.push(unescape(part)) - 1) + "x";
+                    }) : put_back(attribute.value, PROTECTED));
                 }
+            };
+            var values_as_written = function(text){
+                return text.replace(value_token, function(token, number){ return values[number] === undefined ? token : values[number]; });
+            };
+            value_tokens.set(editor, values_as_written);
+            // The serializer writes each value in double quotation marks, with each such mark in it
+            // encoded. Thus the text from "=" and a mark to the next mark is one value.
+            var value_with_tokens = new RegExp("=\"([^\"]*" + value_guard + "\\d+x[^\"]*)\"", "g");
+            var values_put_back = function(content){
+                return content.replace(value_with_tokens, function(found, value){
+                    var pieces = value.split(new RegExp("(" + value_guard + "\\d+x)")), double = false, single = false;
+                    for(var p = 1; p < pieces.length; p += 2){
+                        pieces[p] = values_as_written(pieces[p]);
+                        double = double || pieces[p].indexOf("\"") !== -1;
+                        single = single || pieces[p].indexOf("'") !== -1;
+                    }
+                    if(!double || single) return "=\"" + pieces.join("") + "\"";
+                    for(p = 0; p < pieces.length; p += 2) pieces[p] = pieces[p].replace(/'/g, "&#39;");
+                    return "='" + pieces.join("") + "'";
+                });
             };
             var encoded = function(text){ return tinymce.html.Entities.encodeRaw(text, true); };
             // The walk gives to found the root, if it is an element, and each element in it that
@@ -1574,10 +1610,10 @@ jQuery(function(){
                         }).join("");
                     };
                     for(var i = 0; i < nodes.length; i++){
-                        attributes_put_back(nodes[i]);
+                        attributes_put_back(nodes[i], args);
                         // The live preview of an iframe holds the iframe. The media plugin takes the
                         // width and the height from that iframe.
-                        if(nodes[i].firstChild && nodes[i].firstChild.type === 1) attributes_put_back(nodes[i].firstChild);
+                        if(nodes[i].firstChild && nodes[i].firstChild.type === 1) attributes_put_back(nodes[i].firstChild, args);
                         var html = nodes[i].attr("data-mce-html");
                         if(!html || html.indexOf("mce%3Aprotected") === -1) continue;
                         html = put_back(unescape(html).replace(PROTECTED, in_text), PROTECTED_ENCODED, encoded);
@@ -1606,8 +1642,8 @@ jQuery(function(){
             // each form.
             var filtered = Object.create(null);
             var part_written = /mce(?::|%3A)protected/;
-            var attribute_filter = function(nodes){
-                for(var i = 0; i < nodes.length; i++) attributes_put_back(nodes[i]);
+            var attribute_filter = function(nodes, name, args){
+                for(var i = 0; i < nodes.length; i++) attributes_put_back(nodes[i], args);
             };
             var in_raw_text = function(element){
                 var special = editor.schema.getSpecialElements();
@@ -1672,6 +1708,8 @@ jQuery(function(){
             var media_part = new RegExp("<!--" + guard + "([\\w@*+\\-.\\/%]*)-->", "g");
             editor.on("PostProcess", function(e){
                 if(typeof e.content === "string" && e.content.indexOf(guard) !== -1) e.content = put_back(e.content, media_part);
+                if(typeof e.content === "string" && values.length) e.content = values_as_written(values_put_back(e.content));
+                values = [];
             });
         }
 
@@ -2683,7 +2721,9 @@ jQuery(function(){
                 tinymce.each(node.attributes || [], function(attribute){
                     if(/^data-mce-/.test(attribute.name)) return;
                     // A comment of the protect setting in a value counts as its match.
-                    read.attributes[attribute.name] = String(attribute.value === undefined ? "" : attribute.value).replace(PROTECTED, function(comment, part){ return unescape(part); });
+                    var value = String(attribute.value === undefined ? "" : attribute.value).replace(PROTECTED, function(comment, part){ return unescape(part); });
+                    // protected_parts_kept can write a token in the place of a match before this filter runs.
+                    read.attributes[attribute.name] = value_tokens.get(editor) ? value_tokens.get(editor)(value) : value;
                 });
                 return read;
             };
@@ -2722,8 +2762,7 @@ jQuery(function(){
                 var encode = tinymce.html.Entities.getEncodeFunc(editor.settings.entity_encoding || "named", editor.settings.entities);
                 // A changed value with the matches that the tag had in that attribute. A match that the new
                 // value still holds stays as it was written. The value gets the quotation mark that no such
-                // match holds. When the matches hold both marks, a match with the mark of the value is
-                // encoded.
+                // match holds. A match stays as it was written, also when it holds the mark of the value.
                 var value_text = function(held, value){
                     var pieces = [], from = 0, double = false, single = false;
                     for(var h = 0; h < held.length; h++){
@@ -2737,7 +2776,7 @@ jQuery(function(){
                     pieces.push(value.slice(from));
                     var quote = double && !single ? "'" : "\"", text = "";
                     for(var p = 0; p < pieces.length; p++){
-                        var piece = p % 2 && pieces[p].indexOf(quote) === -1 ? pieces[p] : encode(pieces[p], true);
+                        var piece = p % 2 ? pieces[p] : encode(pieces[p], true);
                         text += quote === "'" ? piece.replace(/'/g, "&#39;") : piece;
                     }
                     return quote + text + quote;
