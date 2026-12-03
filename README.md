@@ -143,8 +143,12 @@ page that loads the grid editor, a match also comes back in these places:
   A match can hold the start of that markup, or lie in it outside a quoted attribute value. The
   editor then writes the `>` of that markup as `&gt;`, or drops the match with a tag. Thus that
   markup comes back as it was written, from its start or from that match to its `>`. A start tag of
-  an element with raw text also takes the text of that element, as the item before says. The editor
-  reads no element at such a start tag, so it does not keep the end tag of that element.
+  an element with raw text also takes the text of that element, as the item before says.
+- In a start tag that the editor does not read, with its element. For an element that the editor
+  keeps, the editor gets an element in the place of that tag, and shows it. A read writes the tag
+  as it was written, and the end tag with the name of that tag. Thus a change of the attributes of
+  that element in the editor is not kept. The tag of a `br`, or of an element that the editor
+  repeats or drops, stays a protected part. Then the end tag of the element is a protected part too.
 - Before the `>` that ends markup with such a `<!--`. That `>` can be in the match, also in a
   `-->`, or in the text `<!--mce:protected …-->`. A `>` in a quoted attribute value does not end
   an end tag, also before the match or before the `<!--`. Such markup other than a start tag comes
@@ -190,9 +194,10 @@ Limits:
   comment starts in the content, and the limit above does not apply. When the match holds that `<`
   or that `!`, the limit above applies. With only the `<` in the content, the editor writes that
   `<` in text as `&lt;` when the match is code.
-- A tag with a match outside a quoted attribute value is no element in the editor. The same applies
-  to a tag that starts in a match with a `<` and more than the first characters of the tag name.
-  The tag comes back as it was written, but the editor does not keep the end tag of that element.
+- The editor shows no element for some tags with a match outside a quoted attribute value. Its
+  schema does not hold the element, or the editor moves, repeats or drops it. Such a tag and the
+  end tag of its element still come back as they were written. In content that the editor repairs,
+  the read can change one more time at the second save.
 - A match that starts in a tag and holds its `>` breaks the tag when another match is in that tag
   before it. That other match can also hold only the start of the tag.
 - A match can hold the `?>` that ends a processing instruction, with text before and after it.

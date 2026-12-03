@@ -943,11 +943,11 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         expect(through_the_text_editor(first, id: 'unread')).to eq(first)
       end
 
-      # The editor reads no element at such a start tag, so it drops the end tag of that element.
-      it 'gives back such a start tag as it was written, without the end tag of its element' do
+      # The editor gets an element for such a start tag, so the end tag of that element stays.
+      it 'gives back such a start tag and the end tag of its element as they were written' do
         content = '<p>a @@b<b [w]>bold</b> c</p><p>d</p>'
 
-        expect(through_the_text_editor(content, id: 'unread').delete("\n")).to eq('<p>a @@b<b [w]>bold c</p><p>d</p>')
+        expect(through_the_text_editor(content, id: 'unread').delete("\n")).to eq(content)
       end
     end
 
@@ -983,6 +983,64 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         content = '<p>a @@b<x [w] <my-tag>t</p>'
 
         expect(through_the_text_editor(content, id: 'shown').delete("\n")).to eq(content)
+      end
+    end
+
+    # The editor gets an element in the place of a start tag that it does not read, when its schema
+    # holds that element. The end tag of the content then ends that element, and a read writes the
+    # tag as it was written.
+    context 'with a start tag that the editor does not read, of an element that the editor keeps' do
+      before do
+        set_up_text_editors(%w[element], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<[!?\\/]?/g, /\\[\\w+\\]/g]})
+        JS
+      end
+
+      [
+        '<p>a <b [w]>bold</b> c</p>',
+        '<p>a @@b<b [w]>bold</b> c</p>',
+        '<p>a <a href="u" [w]>link</a> c</p>',
+        '<p [w]>text</p><p>d</p>',
+        '<div [w] class="k"><p>t</p></div><p>d</p>',
+        '<ul><li [w]>one</li><li>two</li></ul>',
+        '<p>a <span [w] class="icon"></span> c</p>',
+        '<p>a <B [w]>bold</B> c</p>'
+      ].each do |content|
+        it "gives back the tag and the end tag of #{content} as they were written, also at a second save" do
+          first = through_the_text_editor(content, id: 'element')
+
+          expect(first.delete("\n")).to eq(content)
+          expect(through_the_text_editor(first, id: 'element')).to eq(first)
+        end
+      end
+
+      it 'shows the element of that start tag in the editor' do
+        elements = page.evaluate_script(<<~JS, '<p>a <b [w]>bold</b> c</p>')
+          (function(markup){
+            var editor = tinymce.get('element');
+            editor.setContent(markup);
+            return editor.getBody().querySelectorAll('strong, b').length;
+          })(arguments[0])
+        JS
+
+        expect(elements).to eq(1)
+      end
+
+      # The schema of the editor does not hold each element. The tag of such an element stays a
+      # protected part, and so does the end tag that the editor would drop.
+      ['<p>a <x [w] y>t</x> c</p>', '<p>a @@b<x <!-- n [w] > c</x> e</p>'].each do |content|
+        it "gives back the tag and the end tag of the element that the editor does not keep of #{content}" do
+          expect(through_the_text_editor(content, id: 'element').delete("\n")).to eq(content)
+        end
+      end
+
+      # The editor makes two elements of a start tag where it repairs the content. The tag then
+      # stays a protected part, so that a read writes the tag and its match only one time.
+      it 'gives back the match of a start tag only one time when the editor repairs the content' do
+        first = through_the_text_editor('<p>a <b [w]>x<ul><li>y</li></ul>z</b> c</p>', id: 'element')
+        second = through_the_text_editor(first, id: 'element')
+
+        expect([first.scan('[w]').size, second.scan('[w]').size]).to eq([1, 1])
       end
     end
 
@@ -2163,12 +2221,12 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
 
     # The comment of the second match is in the tag, outside a quoted value, and its ">" ends the tag
-    # for the editor. Thus the first match keeps its "<", and the editor shows no element. The tag
-    # is a protected part, from the first match to its ">", and comes back as it was written.
+    # for the editor. Thus the first match keeps its "<". The editor gets an element in the place of
+    # the tag, and a read writes the tag as it was written.
     it 'gives back a match that ends with a "<" before a name as it was written when a later match breaks that tag' do
       content = '<p>@@a<em @@b< >c</p>'
 
-      expect(elements_and_content(content, 'em')).to eq([0, content])
+      expect(elements_and_content(content, 'em')).to eq([1, content])
     end
 
     it 'gives back a comment with a match after a match that starts with the ">" of a tag as it was written' do
