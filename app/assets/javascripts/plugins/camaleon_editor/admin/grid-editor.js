@@ -3216,8 +3216,9 @@ jQuery(function(){
                 // The markup that starts with the text "lead" and goes on in the copy from the place "from":
                 // the place after its ">" and its text as it was written, or null. A tag ends at the first
                 // ">" outside a quoted attribute value, and other markup at the first ">". A ">" in a match
-                // or in the text of a protect comment gives null. The search reads the copy in steps, so that
-                // each call does not write the whole rest of the copy.
+                // or in the text of a protect comment gives null. Markup that nothing ends gives endless, with
+                // the rest of the copy as its text. The search reads the copy in steps, so that each call does
+                // not write the whole rest of the copy.
                 var markup_extent = function(from, lead){
                     for(var step = 256, text = "", end = -1, all = false; end === -1 && !all; step *= 2){
                         var cut = from + step >= copy.length ? -1 : copy.indexOf(">", from + step);
@@ -3225,7 +3226,8 @@ jQuery(function(){
                         text = lead + as_code_written(all ? copy.slice(from) : copy.slice(from, cut + 1));
                         end = /^<\/?[a-z]/i.test(text) ? markup_end(text) : text.indexOf(">") + 1 || -1;
                     }
-                    var last = end === -1 ? -1 : place_after(from, end - 1 - lead.length);
+                    if(end === -1) return {endless: true, end: from, text: text};
+                    var last = place_after(from, end - 1 - lead.length);
                     return last === -1 ? null : {end: last + 1, text: text};
                 };
                 // A match can lie in markup whose start the content shows: a tag, a comment with no "<!--" or
@@ -3238,37 +3240,54 @@ jQuery(function(){
                 // first start whose markup holds the match. It reads at most eight starts and 4096 characters
                 // for each match. DOMParser then says, with a probe of text before each start, where a browser
                 // reads markup. Without that read, DOMParser reads the copy before each start.
+                //
+                // A browser reads no markup at a start that lies in other markup, for example in a tag that
+                // nothing ends. The search then goes on before that start, at most three times. Markup that
+                // nothing ends counts too, also with the match in a quoted attribute value: the editor reads
+                // no such value, so it can read a tag there.
                 var literal = [], starts_read = Object.create(null);
-                copy.replace(markers.found, function(marker, letters, at){
-                    for(var start = copy.lastIndexOf("<", at), tries = 0; start !== -1 && tries < 8 && at - start < 4096; start = start > 0 ? copy.lastIndexOf("<", start - 1) : -1){
+                // The first markup before the place "before" that holds the place "at" or that nothing ends,
+                // or null. Markup that an earlier call gave gives null.
+                var markup_around = function(at, before){
+                    for(var start = copy.lastIndexOf("<", before), tries = 0; start !== -1 && tries < 8 && at - start < 4096; start = start > 0 ? copy.lastIndexOf("<", start - 1) : -1){
                         if(!/^<[!?\/A-Za-z]/.test(copy.substr(start, 2)) || copy.substr(start, 4) === "<!--") continue;
                         tries++;
                         // Markup with no quote and no match before its first ">" ends at that ">".
                         var close = copy.indexOf(">", start);
                         if(close !== -1 && close < at && !/["\x27]/.test(copy.slice(start, close)) && !either.test(copy.slice(start, close))) continue;
                         var read = starts_read[start] || (starts_read[start] = {extent: markup_extent(start, ""), listed: false});
-                        if(!read.extent || read.extent.end <= at) continue;
+                        if(!read.extent || (!read.extent.endless && read.extent.end <= at)) continue;
                         var in_tag = /^<\/?[a-z]/i.test(read.extent.text);
-                        if(!read.listed && !(in_tag && in_quoted_value(read.extent.text, as_code_written(copy.slice(start, at)).length))){
-                            read.listed = true;
-                            literal.push({start: start, end: read.extent.end, text: read.extent.text, from: start, lead: ""});
-                        }
-                        break;
+                        if(read.listed || (!read.extent.endless && in_tag && in_quoted_value(read.extent.text, as_code_written(copy.slice(start, at)).length))) return null;
+                        read.listed = true;
+                        return {start: start, end: read.extent.end, text: read.extent.text, from: start, lead: "", endless: !!read.extent.endless};
                     }
+                    return null;
+                };
+                var around = [];
+                copy.replace(markers.found, function(marker, letters, at){
+                    var markup = markup_around(at, at);
+                    if(markup) around.push(markup);
                     return marker;
                 });
-                if(literal.length){
-                    var literal_probes = [], literal_text = "", literal_to = 0;
-                    literal.sort(function(a, b){ return a.start - b.start; });
-                    tinymce.each(literal, function(markup){
+                for(var walks = 0; around.length && walks < 4; walks++){
+                    var literal_probes = [], literal_text = "", literal_to = 0, outer = [];
+                    around.sort(function(a, b){ return a.start - b.start; });
+                    tinymce.each(around, function(markup){
                         markup.probe = sentinels.marker_for(literal_probes, "");
                         literal_text += as_code_written(copy.slice(literal_to, markup.start)) + TEXT_PROBE + markup.probe;
                         literal_to = markup.start;
                     });
                     var literal_reads = probes_in_markup(literal_text + as_code_written(copy.slice(literal_to)), sentinels.found);
-                    literal = tinymce.grep(literal, function(markup){
-                        return literal_reads ? literal_reads[markup.probe] === true : markup_read_after(written_before(markup.start), probe);
+                    tinymce.each(around, function(markup){
+                        if(literal_reads ? literal_reads[markup.probe] === true : markup_read_after(written_before(markup.start), probe)){
+                            literal.push(markup);
+                            return;
+                        }
+                        var other = markup.start > 0 ? markup_around(markup.start, markup.start - 1) : null;
+                        if(other) outer.push(other);
                     });
+                    around = outer;
                 }
                 if(!texts.length && !whole.length && !ends.length && !any_shown && !literal.length && !any_given && !/<!---?>/.test(copy) && !COMMENT_START_IN_MARKUP.test(copy) && !COMMENT_START_AFTER_QUOTE.test(copy) && copy.indexOf("<!DOCTYPE") === -1) return;
                 // The number of comments of each text in the content.
@@ -3696,7 +3715,7 @@ jQuery(function(){
                 var unread = [];
                 copy.replace(markers.found, function(marker, letters, at){
                     var held = holds[at], extent = held && held.show && !in_match_text(at) ? markup_extent(at + marker.length, held.shown) : null;
-                    if(extent) unread.push({start: rest_starts[at] !== undefined ? rest_starts[at] : at, end: extent.end, text: extent.text, at: at, from: at + marker.length, lead: held.shown});
+                    if(extent) unread.push({start: rest_starts[at] !== undefined ? rest_starts[at] : at, end: extent.end, text: extent.text, at: at, from: at + marker.length, lead: held.shown, endless: !!extent.endless});
                     return marker;
                 });
                 tinymce.each(literal, function(markup){ if(!in_match_text(markup.start)) unread.push(markup); });
@@ -3705,6 +3724,11 @@ jQuery(function(){
                     markup.rest = "";
                     markup.raw = raw && raw[1];
                     markup.plain = PLAINTEXT_TAG.test(markup.text);
+                    if(markup.endless){
+                        markup.raw = null;
+                        markup.plain = false;
+                        return !kept.some(function(part){ return part.start <= markup.start && part.end > markup.start; });
+                    }
                     return !in_match_text(markup.end - 1) && !kept.some(function(part){ return part.start < markup.end && part.end > markup.start; });
                 });
                 unread.sort(function(a, b){ return a.start - b.start; });
@@ -3714,7 +3738,7 @@ jQuery(function(){
                     for(var rest in rest_starts) pieces.push([rest_starts[rest], Number(rest), ""]);
                     tinymce.each(unread, function(markup){
                         markup.sentinel = sentinels.marker_for(ends_list, "");
-                        pieces.push([markup.end, markup.end, markup.sentinel]);
+                        if(!markup.endless) pieces.push([markup.end, markup.end, markup.sentinel]);
                     });
                     pieces.sort(function(a, b){ return a[0] - b[0] || a[1] - b[1]; });
                     tinymce.each(pieces, function(piece){
@@ -3763,7 +3787,7 @@ jQuery(function(){
                         }
                     }, editor.schema).parse(hidden.as_written(view, protect_comments));
                     tinymce.each(unread, function(markup){
-                        copy.slice(markup.start, markup.end).replace(markers.found, function(marker){
+                        copy.slice(markup.start, markup.endless ? copy.length : markup.end).replace(markers.found, function(marker){
                             if(in_read_tag[marker]) text_ends[markup.sentinel] = true;
                             return marker;
                         });
@@ -3778,7 +3802,12 @@ jQuery(function(){
                         // part.
                         // A plaintext element has no end tag: all the content after its start tag is its text.
                         // Its part goes on to the end of the content, and has no end.
-                        if(markup.plain){
+                        //
+                        // A browser reads the content after the start of markup that nothing ends as that markup,
+                        // to the end of the content. The editor reads tags there, and drops a match that it reads
+                        // in such a tag. Then that markup is such a part too, from its start. Without such a
+                        // match, the editor gives that content back as it was written.
+                        if(markup.plain || markup.endless){
                             if(kept.some(function(part){ return part.start < markup.start && part.end > markup.start; })) return;
                             kept = kept.filter(function(part){ return part.start < markup.start; });
                             markup.end = copy.length;
@@ -3786,7 +3815,7 @@ jQuery(function(){
                             markup.raw = null;
                         }
                         if(markup.raw && !raw_text_taken(markup)) return;
-                        var named = !markup.raw && !markup.plain && /^<([A-Za-z][^\t\n\f\r \/>]*)/.exec(markup.text), element = named ? element_for(markup) : null;
+                        var named = !markup.raw && !markup.plain && !markup.endless && /^<([A-Za-z][^\t\n\f\r \/>]*)/.exec(markup.text), element = named ? element_for(markup) : null;
                         unread_to = markup.end;
                         kept.push({start: markup.start, end: markup.end, rest: markup.rest, open: !!markup.open, tag_name: named ? named[1].toLowerCase() : "", element: element, comments: [[markup.start, markup.end]]});
                     });
@@ -3894,7 +3923,7 @@ jQuery(function(){
                 var marker_and_tag = new RegExp("(" + markers.found.source + ")(<[A-Za-z][^\\t\\n\\f\\r />]*)", "g");
                 var kept_given_tag = function(tag){
                     var from = tag.at + tag.marker.length, extent = markup_extent(from, ""), start = rest_starts[tag.at] !== undefined ? rest_starts[tag.at] : tag.at;
-                    if(!extent || in_match_text(tag.at) || in_match_text(extent.end - 1) || PLAINTEXT_TAG.test(extent.text)) return null;
+                    if(!extent || extent.endless || in_match_text(tag.at) || in_match_text(extent.end - 1) || PLAINTEXT_TAG.test(extent.text)) return null;
                     if(kept.some(function(part){ return part.start < extent.end && part.end > start; })) return null;
                     var markup = {start: start, end: extent.end, text: extent.text, at: tag.at, from: from, lead: "", rest: ""}, named = /^<([A-Za-z][^\t\n\f\r \/>]*)/.exec(extent.text);
                     var raw = RAW_TEXT_TAG.exec(extent.text);

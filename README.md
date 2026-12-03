@@ -143,7 +143,12 @@ page that loads the grid editor, a match also comes back in these places:
   A match can hold the start of that markup, or lie in it outside a quoted attribute value. The
   editor then writes the `>` of that markup as `&gt;`, or drops the match with a tag. Thus that
   markup comes back as it was written, from its start or from that match to its `>`. A start tag of
-  an element with raw text also takes the text of that element, as the item before says.
+  an element with raw text also takes the text of that element, as the item before says. The start
+  of that markup can also lie in other such markup, where a browser reads no tag.
+- In markup that nothing ends. A browser reads the content after the start of such markup as that
+  markup, to the end of the content. The editor reads tags there, and drops a match that it reads
+  in such a tag. Then that markup comes back as it was written, from its start to the end of the
+  content. A read removes the closing tags that the editor adds after it.
 - In a start tag that the editor does not read, with its element. For an element that the editor
   keeps, the editor gets an element in the place of that tag, and shows it. A read writes the tag
   as it was written, and the end tag with the name of that tag. The tag of a `br`, or of an element

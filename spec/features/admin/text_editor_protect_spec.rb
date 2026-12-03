@@ -970,10 +970,32 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         '<p>a <?x [w] y> c</p><p>d</p>',
         '<p>a </x y [w]> c</p><p>d</p>',
         '<p>a <textarea [w]>t</textarea> c</p>',
-        '<p>a <style [w]>.x{}</style> c</p>'
+        '<p>a <style [w]>.x{}</style> c</p>',
+        # A browser reads no tag in a comment with no "<!--", in the markup from "<?" or in an end tag.
+        # The editor reads a tag there, so that markup counts from its own start.
+        '<p>a <!x <b [w]> c</p><p>d</p>',
+        '<p>a <?x <b [w]> c</p><p>d</p>',
+        '<p>a </x <b [w]> c</p><p>d</p>'
       ].each do |content|
         it "gives back the markup of #{content} as it was written" do
           expect(through_the_text_editor(content, id: 'shown').delete("\n")).to eq(content)
+        end
+      end
+
+      # A browser reads the content after the start of markup that nothing ends as that markup, to
+      # the end of the content. The editor reads tags there, and drops a match that it reads in
+      # such a tag.
+      [
+        '<p>a <b [w] c',
+        '<p>a <b [w] y="</p><p>d</p>',
+        '<p>a <b c="</p><p><i [w]>d</i></p>',
+        '<p>@@b<text y="</p><p><textarea [w]></textarea></p>'
+      ].each do |content|
+        it "gives back the markup that nothing ends of #{content}, also at a second save" do
+          first = through_the_text_editor(content, id: 'shown')
+
+          expect(first.delete("\n")).to eq(content)
+          expect(through_the_text_editor(first, id: 'shown')).to eq(first)
         end
       end
 
