@@ -152,7 +152,8 @@ page that loads the grid editor, a match also comes back in these places:
 - In markup that nothing ends. A browser reads the content after the start of such markup as that
   markup, to the end of the content. The editor reads tags there, and drops a match that it reads
   in such a tag. Then that markup comes back as it was written, from its start to the end of the
-  content. A read removes the closing tags that the editor adds after it.
+  content. A read removes the closing tags that the editor adds after it. The same applies to a tag
+  that nothing ends after a match that holds its `<`, when the editor moves that tag.
 - In a start tag that the editor does not read, with its element. For an element that the editor
   keeps, the editor gets an element in the place of that tag, and shows it. A read writes the tag
   as it was written, and the end tag with the name of that tag. The tag of a `br`, or of an element

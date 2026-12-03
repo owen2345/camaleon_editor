@@ -1088,7 +1088,11 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         # empty element, and the "<" of the match would go with it. Thus such a tag is a kept tag too.
         '<p>a @@b<em></em> c</p>',
         '<p>a @@b<em> </em> c</p>',
-        '<p>a @@b<em></em>@@c<em></em> c</p>'
+        '<p>a @@b<em></em>@@c<em></em> c</p>',
+        # A browser reads the content after the start of a tag that nothing ends as that tag. The
+        # editor does not keep such a tag right after its match, so both are an open part.
+        '<p>t</p>@@b<a href="x<p>d</p>',
+        '@@b<div class="k<p>[w]</p>'
       ].each do |content|
         it "gives back the tag and the end tag of #{content} as they were written, also at a second save" do
           first = through_the_text_editor(content, id: 'element')

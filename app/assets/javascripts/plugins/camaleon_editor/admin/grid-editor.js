@@ -3996,7 +3996,14 @@ jQuery(function(){
                 var marker_and_tag = new RegExp("(" + markers.found.source + ")(<[A-Za-z][^\\t\\n\\f\\r />]*)", "g");
                 var kept_given_tag = function(tag){
                     var from = tag.at + tag.marker.length, extent = markup_extent(from, ""), start = rest_starts[tag.at] !== undefined ? rest_starts[tag.at] : tag.at;
-                    if(!extent || extent.endless || in_match_text(tag.at) || in_match_text(extent.end - 1) || PLAINTEXT_TAG.test(extent.text)) return null;
+                    // A browser reads the content after the start of a tag that nothing ends as that tag. Such a
+                    // tag is an open part with its match, to the end of the content.
+                    if(extent && extent.endless){
+                        if(in_match_text(tag.at) || kept.some(function(part){ return part.start <= start && part.end > start; })) return null;
+                        kept = kept.filter(function(part){ return part.start < start; });
+                        return {start: start, end: copy.length, rest: "", open: true, tag_name: "", element: null, comments: [[start, copy.length]]};
+                    }
+                    if(!extent || in_match_text(tag.at) || in_match_text(extent.end - 1) || PLAINTEXT_TAG.test(extent.text)) return null;
                     if(kept.some(function(part){ return part.start < extent.end && part.end > start; })) return null;
                     var markup = {start: start, end: extent.end, text: extent.text, at: tag.at, from: from, lead: "", rest: ""}, named = /^<([A-Za-z][^\t\n\f\r \/>]*)/.exec(extent.text);
                     var raw = RAW_TEXT_TAG.exec(extent.text);
