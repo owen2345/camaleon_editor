@@ -743,6 +743,25 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(milliseconds).to be < 10_000
     end
 
+    # A match in a CDATA section of an svg element is text for a browser. With one read of the
+    # whole content for each such match, this write takes many seconds too.
+    it 'writes a long svg element with many matches in CDATA sections in a short time' do
+      set_up_text_editors(%w[starts], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/\\{\\{[\\s\\S]*?\\}\\}/g]})
+      JS
+      content = "<svg>#{'<g><text><![CDATA[ a {{ "</" }} b ]]></text></g>' * 4000}</svg>"
+
+      milliseconds = page.evaluate_script(<<~JS, content)
+        (function(markup){
+          var editor = tinymce.get('starts'), start = performance.now();
+          editor.setContent(markup);
+          return performance.now() - start;
+        })(arguments[0])
+      JS
+
+      expect(milliseconds).to be < 10_000
+    end
+
     # A doctype of the editor with a match is a protected part. It can lie in an end tag, before or
     # after a "<!--" of that end tag. The protected part of the end tag then takes its place. Such a
     # doctype can also hold the ">" that ends the end tag.

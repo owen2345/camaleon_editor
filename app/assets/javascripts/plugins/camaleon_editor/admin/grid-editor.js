@@ -2841,19 +2841,26 @@ jQuery(function(){
                 // the second read shows, or null. For a start, it also gives the length of the text
                 // with the probes before the part. in_section says whether the last "<![CDATA[" before
                 // the probe has no "]]>" after it. states gives HTML or FOREIGN for a start where a
-                // browser reads markup.
+                // browser reads markup. probe_places gives the place of each probe. as_text says whether
+                // the start is text for a browser. The Text node then holds a "<" and a letter, "!", "?"
+                // or "/" after the probe.
                 //
                 // A browser drops text in content with a frameset, and in a template after a col element.
-                // Content with a frameset, or with a template and a col element, gets no probe read. A
-                // probe in a CDATA section of an svg or a math element is text too. In those cases, a
-                // read of DOMParser from the last safe place tests the match, as it tests whether markup
-                // is open before the match.
+                // Content with a frameset, or with a template and a col element, gets no probe read.
+                // There a read of DOMParser from the last safe place tests the match, as it tests
+                // whether markup is open before the match.
+                //
+                // A probe in a CDATA section of an svg or a math element is text too, and so is the
+                // start after it. A browser reads no markup there, so the second read does not show that
+                // start. A start that begins with "<![" in such an element can start a section, and it
+                // gets the read of DOMParser.
                 //
                 // A browser can split a long text into more than one Text node. Thus read_probes reads
                 // the Text nodes that follow each other as one text.
                 var open_from = -1, TAG = /^<(?:\/?[a-z]|!doctype)/i, MARK = String.fromCharCode(0xE000);
                 var RAW_TEXT = /^(?:script|style|textarea|title|xmp|iframe|noembed|noframes|plaintext)$/i, HTML = "html", FOREIGN = "foreign";
                 var holds = Object.create(null), probes = [], probed = "", probed_to = 0, states = Object.create(null);
+                var probe_places = Object.create(null), as_text = Object.create(null);
                 // Adds a piece to the text with the probes. last_start and last_comment give the last
                 // "<!", "<?" or "</" and the last "<!--" of that text. last_section and last_section_end
                 // give its last "<![CDATA[" and its last "]]>". The search reads only the piece and the
@@ -2882,7 +2889,9 @@ jQuery(function(){
                     held.comment = last_comment;
                     add(part.slice(0, part.length - held.shown.length));
                     held.in_section = last_section > last_section_end;
-                    add(MARK + sentinels.marker_for(probes, at) + held.shown);
+                    var sentinel = sentinels.marker_for(probes, at);
+                    probe_places[sentinel] = at;
+                    add(MARK + sentinel + held.shown);
                     probed_to = at + marker.length;
                     return marker;
                 });
@@ -2902,9 +2911,12 @@ jQuery(function(){
                             if(child.nextSibling && child.nextSibling.nodeType === 3) continue;
                             if(data.indexOf(MARK) !== -1){
                                 var state = element.namespaceURI !== HTML_ELEMENT ? FOREIGN : RAW_TEXT.test(element.nodeName) ? "" : HTML;
-                                sentinels.as_written(data, probes, function(place){
+                                data.replace(sentinels.found, function(sentinel, letters, from){
+                                    var place = probe_places[sentinel];
+                                    if(place === undefined) return sentinel;
                                     states[place] = state;
-                                    return "";
+                                    as_text[place] = /^<[!?\/a-z]/i.test(data.substr(from + sentinel.length, 2));
+                                    return sentinel;
                                 });
                             }
                             data = "";
@@ -2926,8 +2938,8 @@ jQuery(function(){
                     var state = states[at], show;
                     var open_test = !text_probes || (!!state && part.indexOf(">") !== -1);
                     if(!end && open_test && can_be_open_before(held) && open_markup(written_before(at), probe)) return marker;
-                    var in_section = state === FOREIGN && (/^<!\[/.test(shown + next) || held.in_section);
-                    if(text_probes && !in_section) show = !!state && !/^<!--/.test(shown + next) && shown + next !== "</";
+                    var in_section = state === FOREIGN && /^<!\[/.test(shown + next), in_text = state === FOREIGN && held.in_section && as_text[at];
+                    if(text_probes && !in_section) show = !!state && !in_text && !/^<!--/.test(shown + next) && shown + next !== "</";
                     else {
                         var text = written_before(at) + part + next, open = open_markup(text, probe);
                         show = open ? !open.comment : TAG.test(shown + next) && markup_read_after(text.slice(0, text.length - next.length - shown.length), probe);
