@@ -1031,13 +1031,24 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         expect(elements).to eq(1)
       end
 
-      # The editor moves a list item out of a paragraph, and it drops a table cell outside a table.
-      [['<p>a @@b<li>x</li> c</p>', '@@b<li>x</li>'], ['<p>t</p>@@b<td>x</td>', '@@b<td>']].each do |content, kept|
-        it "gives back the match with the tag of the element that the editor moves or drops of #{content}" do
+      # The editor moves a list item out of a paragraph, and it drops a table cell outside a table. It
+      # also writes a line break before the tag of some elements, for example a paragraph. That line
+      # break would come between the match and the tag. A tag of an element with raw text is one
+      # protected part with the text and the end tag of that element.
+      [
+        ['<p>a @@b<li>x</li> c</p>', '@@b<li>x</li>'],
+        ['<p>t</p>@@b<td>x</td>', '@@b<td>'],
+        ['@@b<p>text</p><p>d</p>', '@@b<p>text</p>'],
+        ['<ul>@@b<li>one</li><li>two</li></ul>', '<ul>@@b<li>one</li>'],
+        ['<table><tbody><tr>@@b<td>x</td></tr></tbody></table>', '<tr>@@b<td>x</td></tr>'],
+        ['<p>t</p>@@b<style>.k{}</style><p>d</p>', '@@b<style>.k{}</style>'],
+        ['<p>t</p>@@b<textarea>t</textarea><p>d</p>', '@@b<textarea>t</textarea>']
+      ].each do |content, kept|
+        it "gives back the match right before the tag in #{content}, also at a second save" do
           first = through_the_text_editor(content, id: 'element')
 
           expect(first).to include(kept)
-          expect(through_the_text_editor(first, id: 'element').delete("\n")).to eq(first.delete("\n"))
+          expect(through_the_text_editor(first, id: 'element')).to eq(first)
         end
       end
 

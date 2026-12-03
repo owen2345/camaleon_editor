@@ -155,9 +155,11 @@ page that loads the grid editor, a match also comes back in these places:
   written.
 - At the start of a tag that the editor reads but does not keep in its place. A match can end with
   the `<` of a start tag. The editor removes an empty element, and it drops or moves an element in
-  a place where its schema does not allow it. The `<` of the match would go with that element, so
-  such a tag is kept as the item before says. A match can also end with the `</` of an end tag
-  that no start tag has. The editor drops that tag, so the match and the tag come back as one part.
+  a place where its schema does not allow it. It also writes a line break before the tag of a block
+  element. The `<` of the match would not stay before that tag, so such a tag is kept as the item
+  before says. Such a tag of an element with raw text is one part with its text and its end tag.
+- At the start of an end tag that no start tag has. A match can end with the `</` of that tag. The
+  editor drops that tag, so the match and the tag come back as one part.
 - Before the `>` that ends markup with such a `<!--`. That `>` can be in the match, also in a
   `-->`, or in the text `<!--mce:protected …-->`. A `>` in a quoted attribute value does not end
   an end tag, also before the match or before the `<!--`. Such markup other than a start tag comes

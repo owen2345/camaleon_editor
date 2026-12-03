@@ -3674,6 +3674,25 @@ jQuery(function(){
                     }
                     return element;
                 };
+                // Gives the markup of a start tag of an element with raw text the text and the end tag of that
+                // element, as the rule for markup that the editor does not read says below. It gives false
+                // when that markup can be no part.
+                var raw_text_taken = function(markup){
+                var raw_text = as_code_written(copy.slice(markup.end)), closing = new RegExp("</" + markup.raw + "[\\t\\n\\f\\r />]", "i").exec(raw_text);
+                var closed = closing ? markup_end(raw_text.slice(closing.index)) : -1;
+                var to = closed === -1 ? -1 : place_after(markup.end, closing.index + closed - 1);
+                if(closing && (to === -1 || in_match_text(to))) return false;
+                markup.rest = closing ? "" : "</" + markup.raw + ">";
+                markup.end = closing ? to + 1 : copy.length;
+                if(!markup_read_after(written_before(markup.end) + markup.rest, probe)) return false;
+                if(kept.some(function(part){ return part.start < markup.start && part.end > markup.start; })) return false;
+                kept = kept.filter(function(part){
+                    if(part.start < markup.start || part.start >= markup.end) return true;
+                    markup.end = Math.max(markup.end, part.end);
+                    return false;
+                });
+                    return true;
+                };
                 var unread = [];
                 copy.replace(markers.found, function(marker, letters, at){
                     var held = holds[at], extent = held && held.show && !in_match_text(at) ? markup_extent(at + marker.length, held.shown) : null;
@@ -3766,21 +3785,7 @@ jQuery(function(){
                             markup.open = true;
                             markup.raw = null;
                         }
-                        if(markup.raw){
-                            var raw_text = as_code_written(copy.slice(markup.end)), closing = new RegExp("</" + markup.raw + "[\\t\\n\\f\\r />]", "i").exec(raw_text);
-                            var closed = closing ? markup_end(raw_text.slice(closing.index)) : -1;
-                            var to = closed === -1 ? -1 : place_after(markup.end, closing.index + closed - 1);
-                            if(closing && (to === -1 || in_match_text(to))) return;
-                            markup.rest = closing ? "" : "</" + markup.raw + ">";
-                            markup.end = closing ? to + 1 : copy.length;
-                            if(!markup_read_after(written_before(markup.end) + markup.rest, probe)) return;
-                            if(kept.some(function(part){ return part.start < markup.start && part.end > markup.start; })) return;
-                            kept = kept.filter(function(part){
-                                if(part.start < markup.start || part.start >= markup.end) return true;
-                                markup.end = Math.max(markup.end, part.end);
-                                return false;
-                            });
-                        }
+                        if(markup.raw && !raw_text_taken(markup)) return;
                         var named = !markup.raw && !markup.plain && /^<([A-Za-z][^\t\n\f\r \/>]*)/.exec(markup.text), element = named ? element_for(markup) : null;
                         unread_to = markup.end;
                         kept.push({start: markup.start, end: markup.end, rest: markup.rest, open: !!markup.open, tag_name: named ? named[1].toLowerCase() : "", element: element, comments: [[markup.start, markup.end]]});
@@ -3873,10 +3878,14 @@ jQuery(function(){
                 // A match can end with the start of a start tag, and tag_ends_given_back gives that start back
                 // to the editor. The editor then reads the tag, but it removes an empty element, and it drops
                 // or moves an element in a place where its schema does not allow it. The start of the tag in
-                // the match is then lost. For this reason, the check also reads each such tag with the
-                // attribute. A tag that gives no element after the comment of its match becomes a kept tag
-                // too, with the match as the text before it.
+                // the match is then lost. The editor also writes a line break before the tag of some
+                // elements, for example a paragraph, and that line break comes between the match and the tag.
+                // For this reason, the check also reads each such tag with the attribute. A tag that gives
+                // no element after the comment of its match, or that gets a line break, becomes a kept tag
+                // too, with the match as the text before it. Such a tag of an element with raw text becomes
+                // one part with the text and the end tag of that element.
                 var given_tags = [], given_numbers = Object.create(null);
+                var line_before = editor.settings.indent === false ? {} : tinymce.makeMap(editor.settings.indent_before || "");
                 if(any_given) copy.replace(markers.found, function(marker, letters, at){
                     if(!given[marker] || !/^<[A-Za-z]/.test(copy.substr(at + marker.length, 2))) return marker;
                     given_numbers[marker] = given_tags.push({marker: marker, at: at}) - 1;
@@ -3885,9 +3894,15 @@ jQuery(function(){
                 var marker_and_tag = new RegExp("(" + markers.found.source + ")(<[A-Za-z][^\\t\\n\\f\\r />]*)", "g");
                 var kept_given_tag = function(tag){
                     var from = tag.at + tag.marker.length, extent = markup_extent(from, ""), start = rest_starts[tag.at] !== undefined ? rest_starts[tag.at] : tag.at;
-                    if(!extent || in_match_text(tag.at) || in_match_text(extent.end - 1) || RAW_TEXT_TAG.test(extent.text) || PLAINTEXT_TAG.test(extent.text)) return null;
+                    if(!extent || in_match_text(tag.at) || in_match_text(extent.end - 1) || PLAINTEXT_TAG.test(extent.text)) return null;
                     if(kept.some(function(part){ return part.start < extent.end && part.end > start; })) return null;
-                    var markup = {start: start, end: extent.end, text: extent.text, at: tag.at, from: from, lead: ""}, named = /^<([A-Za-z][^\t\n\f\r \/>]*)/.exec(extent.text);
+                    var markup = {start: start, end: extent.end, text: extent.text, at: tag.at, from: from, lead: "", rest: ""}, named = /^<([A-Za-z][^\t\n\f\r \/>]*)/.exec(extent.text);
+                    var raw = RAW_TEXT_TAG.exec(extent.text);
+                    if(raw){
+                        markup.raw = raw[1];
+                        if(!raw_text_taken(markup)) return null;
+                        return {start: start, end: markup.end, rest: markup.rest, open: false, tag_name: "", element: null, comments: [[start, markup.end]]};
+                    }
                     return {start: start, end: extent.end, rest: "", open: false, tag_name: named ? named[1].toLowerCase() : "", element: element_for(markup), comments: [[start, extent.end]]};
                 };
                 var last_checked = [], last_read = null;
@@ -3920,7 +3935,8 @@ jQuery(function(){
                     var more_kept = [];
                     given_tags = tinymce.grep(given_tags, function(tag){
                         var value = "g" + given_numbers[tag.marker];
-                        if(in_editor[value] && (in_editor["prev " + value] || "").indexOf(tag.marker) !== -1) return true;
+                        var read = in_editor["tag " + value];
+                        if(read && !line_before[read.name] && (in_editor["prev " + value] || "").indexOf(tag.marker) !== -1) return true;
                         var part = kept_given_tag(tag);
                         delete given_numbers[tag.marker];
                         if(part) more_kept.push(part);
