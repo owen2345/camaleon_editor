@@ -1219,9 +1219,9 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
     end
 
-    # A match can also hold the start of a tag with a "<!--": the "</" of an end tag, or the "<" of
-    # a start tag. The second read shows that start too. A later match can hold the ">" that ends
-    # the tag.
+    # A match can also hold the start of a tag with a "<!--". That start is the "</" of an end tag,
+    # or the "<" of a start tag. The second read shows that start too. A later match can hold the
+    # ">" that ends the tag.
     [
       '<p>a @@b</x y <!-- n [w] > c</p><!-- k <% y %> --><p>d</p>',
       '<p>a @@b<x <!-- n [w] > c</p><!-- k <% y %> --><p>d</p>',
