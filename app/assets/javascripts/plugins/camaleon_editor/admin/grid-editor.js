@@ -2919,8 +2919,13 @@ jQuery(function(){
                     var end = open_from !== -1 && copy.slice(open_from, at).indexOf(">") === -1 && part.indexOf(">") !== -1 ? ">" : "";
                     if(end || (open_from !== -1 && copy.slice(open_from, at).indexOf(">") !== -1)) open_from = -1;
                     if(shown === null) return end + marker;
-                    if(!end && can_be_open_before(held) && open_markup(written_before(at), probe)) return marker;
+                    // Markup that is open before the part gives the marker alone. So does a start where a
+                    // browser reads no markup at the probe. Where it reads markup there, markup can be open
+                    // before the part only when a ">" of the part ends it. Thus only such a part gets the
+                    // read of DOMParser for that test. Without the probe read, each match gets it.
                     var state = states[at], show;
+                    var open_test = !text_probes || (!!state && part.indexOf(">") !== -1);
+                    if(!end && open_test && can_be_open_before(held) && open_markup(written_before(at), probe)) return marker;
                     var in_section = state === FOREIGN && (/^<!\[/.test(shown + next) || held.in_section);
                     if(text_probes && !in_section) show = !!state && !/^<!--/.test(shown + next) && shown + next !== "</";
                     else {
