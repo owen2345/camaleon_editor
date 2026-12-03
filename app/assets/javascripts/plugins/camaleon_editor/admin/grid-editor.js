@@ -2070,6 +2070,15 @@ jQuery(function(){
             // element to the callback, and no callback for a name that no open element has. Thus
             // tag_end_in finds no end tag. The text before the part and the part give that tag, and
             // settled then tests that a tag ends there.
+            // Whether the text of a tag ends in a quoted attribute value.
+            var in_open_value = function(text){
+                for(var at = 0, quote = ""; at < text.length; at++){
+                    var character = text.charAt(at);
+                    if(quote) quote = character === quote ? "" : quote;
+                    else if((character === "\"" || character === "'") && /=[\t\n\f\r ]*$/.test(text.slice(0, at))) quote = character;
+                }
+                return quote !== "";
+            };
             var more = false;
             tinymce.each(inner, function(place){
                 var named = /<\/?(?:[A-Za-z][A-Za-z0-9\-_:.]*)?$/.exec(copy.slice(0, copy.indexOf(place.marker)));
@@ -2079,6 +2088,11 @@ jQuery(function(){
                 else if(in_tag[place.marker] || named) length = tag_end_in(place);
                 if(!length || length > place.part.length - place.tail.length - place.close.length) return;
                 place.lead = place.part.slice(0, length);
+                // The match can start a new token of the tag: white space, a "/", a "=" or a quote comes
+                // before it, outside a quoted value. Its part in the tag is then code, for example "<%= x %>": the
+                // editor would read it as attributes of the tag, and drop them.
+                var before = copy.slice(copy.lastIndexOf("<", place.at), place.at);
+                place.code = !end_tag && /[\t\n\f\r \/="']$/.test(before) && !in_open_value(before);
                 if(places.indexOf(place) === -1) places.push(place);
                 more = true;
             });
@@ -2091,7 +2105,14 @@ jQuery(function(){
                 if(!place) return marker;
                 var rest = rest_of(place) && markers.marker_for(parts, rest_of(place));
                 if(given && rest && place.tail && /^<[A-Za-z]/.test(place.tail + copy.substr(at + marker.length, 1))) given[rest] = true;
-                return place.lead + rest + place.tail + place.close;
+                // given takes the marker of an empty part after the code of a match in a tag, with the length
+                // of the code and the marker of the rest of the match.
+                var code = "";
+                if(given && place.lead && place.code){
+                    code = markers.marker_for(parts, "");
+                    given[code] = {code: place.lead.length, rest: rest};
+                }
+                return place.lead + code + rest + place.tail + place.close;
             });
         };
 
@@ -2634,11 +2655,11 @@ jQuery(function(){
             // editor.
             var kept_tags = Object.create(null), tag_ids = Object.create(null), tag_count = 0, tags_read = null;
             var tag_prefix = Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "t";
-            var tag_id = function(text, name, closed, tag_at){
-                var key = (closed ? "1" : "0") + tag_at + " " + text;
+            var tag_id = function(text, name, closed, tag_at, masked){
+                var key = (closed ? "1" : "0") + tag_at + " " + text + " " + masked;
                 if(tag_ids[key] === undefined){
                     tag_ids[key] = tag_prefix + tag_count++;
-                    kept_tags[tag_ids[key]] = {text: text, name: name, closed: closed, tag_at: tag_at, read: null};
+                    kept_tags[tag_ids[key]] = {text: text, name: name, closed: closed, tag_at: tag_at, masked: masked, read: null};
                 }
                 return tag_ids[key];
             };
@@ -2691,7 +2712,10 @@ jQuery(function(){
             // value takes the place of the value of the first attribute of that name in the tag. A new
             // attribute goes after the last attribute of the tag.
             var changed_tag = function(tag, now){
-                var written = tag.text.slice(tag.tag_at), read = tag_attributes(written), was = tag.read, edits = [], added = "", names = Object.create(null), name;
+                // A match in the tag can hold a ">" or a quote. Thus the search reads the tag with letters in
+                // the place of each match, as kept_tags gives it.
+                var written = tag.text.slice(tag.tag_at), read = tag_attributes(tag.masked.length === written.length ? tag.masked : written);
+                var was = tag.read, edits = [], added = "", names = Object.create(null), name;
                 var encode = tinymce.html.Entities.getEncodeFunc(editor.settings.entity_encoding || "named", editor.settings.entities);
                 for(name in was.attributes) names[name] = true;
                 for(name in now.attributes) names[name] = true;
@@ -3202,21 +3226,25 @@ jQuery(function(){
                 // The place in the copy of a place in the text after "from" as it was written, or -1 for a
                 // place in a match or in the text of a protect comment.
                 var next_marker = new RegExp(either.source, "g");
-                var place_after = function(from, written_place){
+                // holder takes the place and the text of the marker that holds the place.
+                var place_after = function(from, written_place, holder){
                     var longer = 0;
                     next_marker.lastIndex = from;
                     for(var marker = next_marker.exec(copy); marker; marker = next_marker.exec(copy)){
                         var start = marker.index - from + longer, length = as_code_written(marker[0]).length;
                         if(written_place < start) break;
-                        if(written_place < start + length) return -1;
+                        if(written_place < start + length){
+                            if(holder) holder.push(marker.index, marker[0]);
+                            return -1;
+                        }
                         longer += length - marker[0].length;
                     }
                     return from + written_place - longer;
                 };
                 // The markup that starts with the text "lead" and goes on in the copy from the place "from":
                 // the place after its ">" and its text as it was written, or null. A tag ends at the first
-                // ">" outside a quoted attribute value, and other markup at the first ">". A ">" in a match
-                // or in the text of a protect comment gives null. Markup that nothing ends gives endless, with
+                // ">" outside a quoted attribute value, and other markup at the first ">". A ">"
+                // in the text of a protect comment gives null. Markup that nothing ends gives endless, with
                 // the rest of the copy as its text. The search reads the copy in steps, so that each call does
                 // not write the whole rest of the copy.
                 var markup_extent = function(from, lead){
@@ -3227,8 +3255,21 @@ jQuery(function(){
                         end = /^<\/?[a-z]/i.test(text) ? markup_end(text) : text.indexOf(">") + 1 || -1;
                     }
                     if(end === -1) return {endless: true, end: from, text: text};
-                    var last = place_after(from, end - 1 - lead.length);
-                    return last === -1 ? null : {end: last + 1, text: text};
+                    var holder = [], last = place_after(from, end - 1 - lead.length, holder);
+                    if(last !== -1) return {end: last + 1, text: text};
+                    // A match can hold the ">" where a browser ends a tag, for example in <p data-x=<%= x %>>.
+                    // The match is code of the page, so the tag goes on to its own ">": the first ">" of the
+                    // copy, outside a quoted value. There each match is the letters of its marker. When
+                    // a "<" outside a quoted value comes before that ">", the tag ends at the end of the match.
+                    if(!holder.length || markers.at_start(holder[1]) === null) return null;
+                    if(!/^<\/?[a-z]/i.test(text)) return null;
+                    var after = holder[0] + holder[1].length, in_copy = lead + copy.slice(from, after + 4096);
+                    var own = markup_end(in_copy), to = own === -1 ? after : from + own - lead.length;
+                    for(var other = to > after ? copy.indexOf("<", after) : -1; other !== -1 && other < to; other = copy.indexOf("<", other + 1)){
+                        if(!in_quoted_value(in_copy, lead.length + other - from)) to = after;
+                    }
+                    if(to < after) to = after;
+                    return {end: to, text: lead + as_code_written(copy.slice(from, to))};
                 };
                 // A match can lie in markup whose start the content shows: a tag, a comment with no "<!--" or
                 // the markup from "<?". The parser of the editor ends a tag at the comment of a match outside
@@ -3264,9 +3305,36 @@ jQuery(function(){
                     }
                     return null;
                 };
+                // tag_ends_given_back leaves the code of a match in a tag in the copy, up to the ">" where a
+                // browser ends that tag, and an empty marker after it. The editor reads that code as attributes
+                // of the tag, and drops them. Thus that tag is markup that the editor does not read too. As
+                // above, the tag goes on to its own ">", or it ends after the code. code_tag gives that tag
+                // for the marker: the search reads the copy with letters in the place of the code. The rest
+                // of the match follows that marker, and is in the tag too.
+                var code_tag = function(at, marker, length, rest){
+                    for(var start = copy.lastIndexOf("<", Math.max(0, at - length - 1)), tries = 0; start !== -1 && tries < 8 && at - start < 4096; start = start > 0 ? copy.lastIndexOf("<", start - 1) : -1){
+                        if(!/^<\/?[A-Za-z]/.test(copy.substr(start, 3))) continue;
+                        tries++;
+                        var read = starts_read[start] || (starts_read[start] = {extent: markup_extent(start, ""), listed: false});
+                        if(!read.extent || read.extent.endless || read.extent.end !== at) continue;
+                        if(read.listed) return null;
+                        read.listed = true;
+                        var after = at + marker.length + (rest && copy.substr(at + marker.length, rest.length) === rest ? rest.length : 0);
+                        var masked = copy.slice(start, at - length) + new Array(length + 1).join("x") + copy.slice(at, after + 4096);
+                        var own = markup_end(masked), to = own === -1 ? after : start + own;
+                        for(var other = to > after ? copy.indexOf("<", after) : -1; other !== -1 && other < to; other = copy.indexOf("<", other + 1)){
+                            if(!in_quoted_value(masked, other - start)) to = after;
+                        }
+                        if(to < after) to = after;
+                        var read_as = copy.slice(start, at - length) + copy.slice(at, to) + (to === after ? ">" : "");
+                        return {start: start, end: to, text: as_code_written(copy.slice(start, to)), from: start, lead: "", code: true, read_as: read_as, code_at: at - length, code_length: length};
+                    }
+                    return null;
+                };
                 var around = [];
                 copy.replace(markers.found, function(marker, letters, at){
-                    var markup = markup_around(at, at);
+                    var held = given[marker];
+                    var markup = held && held.code ? code_tag(at, marker, held.code, held.rest) : markup_around(at, at);
                     if(markup) around.push(markup);
                     return marker;
                 });
@@ -3683,9 +3751,9 @@ jQuery(function(){
                 var element_for = function(markup){
                     var named = /^<([A-Za-z][^\t\n\f\r \/>]*)/.exec(markup.text), name = named ? named[1].toLowerCase() : "";
                     if(!named || name === "br" || !editor.schema.getElementRule(name)) return null;
-                    var read_tag = new DOMParser().parseFromString("<template>" + markup.lead + copy.slice(markup.from, markup.end) + "</template>", "text/html").querySelector("template").content.firstElementChild;
+                    var read_tag = new DOMParser().parseFromString("<template>" + (markup.read_as || markup.lead + copy.slice(markup.from, markup.end)) + "</template>", "text/html").querySelector("template").content.firstElementChild;
                     if(!read_tag || read_tag.localName !== name) return null;
-                    var element = {name: named[1], at: markup.at, from: markup.from, lead: markup.lead, attributes: "", short: !!editor.schema.getShortEndedElements()[name]};
+                    var element = {name: named[1], at: markup.at, from: markup.from, lead: markup.lead, attributes: "", short: !!editor.schema.getShortEndedElements()[name], code: markup.code ? [markup.code_at, markup.code_length] : null};
                     for(var a = 0; a < read_tag.attributes.length; a++){
                         var attribute = read_tag.attributes[a];
                         if(!/^[A-Za-z][A-Za-z0-9_:.\-]*$/.test(attribute.name) || /^(?:on|data-mce-)/i.test(attribute.name) || either.test(attribute.name + " " + attribute.value)) continue;
@@ -3794,7 +3862,7 @@ jQuery(function(){
                     });
                     var unread_to = 0;
                     tinymce.each(unread, function(markup){
-                        if(!text_ends[markup.sentinel] || markup.start < unread_to) return;
+                        if(!(markup.code || text_ends[markup.sentinel]) || markup.start < unread_to) return;
                         // A browser reads the content after the start tag of an element with raw text as text of
                         // that element. Thus the part of such a tag goes on to the end tag of the element, or to
                         // the end of the content, where it gets that end tag. DOMParser says whether a browser
@@ -3891,7 +3959,12 @@ jQuery(function(){
                         return;
                     }
                     var head = tag.at === undefined ? "" : part_written(copy.slice(part.start, tag.at)) + holder.slice(0, holder.length - tag.lead.length);
-                    tag.id = tag_id(head + tag.lead + part_written(copy.slice(tag.from, part.end)), tag.name, !!part.end_tag, head.length);
+                    // The tag with letters in the place of each match, of each hidden comment and of the code
+                    // that tag_ends_given_back left in the copy. Each of them keeps its length.
+                    var letters = function(length){ return new Array(length + 1).join("x"); }, in_tag = copy.slice(tag.from, part.end);
+                    if(tag.code) in_tag = in_tag.slice(0, tag.code[0] - tag.from) + letters(tag.code[1]) + in_tag.slice(tag.code[0] - tag.from + tag.code[1]);
+                    var masked = tag.lead + in_tag.replace(next_marker, function(marker){ return letters(part_written(marker).length); });
+                    tag.id = tag_id(head + tag.lead + part_written(copy.slice(tag.from, part.end)), tag.name, !!part.end_tag, head.length, masked);
                     tag.placed = "<" + tag.name + " data-mce-kept-tag=\"" + tag.id + "\"" + tag.attributes + ">" + (tag.short ? "" : "<!--mce:protected -->");
                 };
                 tinymce.each(kept, place_element);
@@ -3916,7 +3989,7 @@ jQuery(function(){
                 var given_tags = [], given_numbers = Object.create(null);
                 var line_before = editor.settings.indent === false ? {} : tinymce.makeMap(editor.settings.indent_before || "");
                 if(any_given) copy.replace(markers.found, function(marker, letters, at){
-                    if(!given[marker] || !/^<[A-Za-z]/.test(copy.substr(at + marker.length, 2))) return marker;
+                    if(given[marker] !== true || !/^<[A-Za-z]/.test(copy.substr(at + marker.length, 2))) return marker;
                     given_numbers[marker] = given_tags.push({marker: marker, at: at}) - 1;
                     return marker;
                 });

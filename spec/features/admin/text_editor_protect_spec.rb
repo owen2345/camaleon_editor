@@ -1008,6 +1008,63 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       end
     end
 
+    # A match of code can lie in a tag, outside a quoted attribute value. Such a match holds a ">",
+    # and a browser ends the tag there. The match is code of the page, so the tag goes on to its own
+    # ">". The editor gets an element for that tag, and a read writes the tag as it was written.
+    context 'with code in a tag, outside a quoted attribute value' do
+      before do
+        set_up_text_editors(%w[code], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/<%[\\s\\S]*?%>/g, /\\{\\{[\\s\\S]*?\\}\\}/g]})
+        JS
+      end
+
+      [
+        '<div <%= attrs %>>t</div>',
+        '<div class="k" <%= attrs %>>t</div>',
+        '<p>a <a <%= attrs %> href="u">x</a> c</p>',
+        '<p>a <b <% if a > 1 %>class="k"<% end %>>bold</b> c</p>',
+        '<p data-x=<%= a %>>c</p>',
+        '<p>a <img <%= attrs %> src="x.png" /> c</p>',
+        '<ul><li <%= li %>>one</li><li>two</li></ul>',
+        '<p>a <b {{ a > b }}>bold</b> c</p>'
+      ].each do |content|
+        it "gives back the tag of #{content} as it was written, also at a second save" do
+          first = through_the_text_editor(content, id: 'code')
+
+          expect(first.delete("\n")).to eq(content)
+          expect(through_the_text_editor(first, id: 'code')).to eq(first)
+        end
+      end
+
+      # The code can hold a ">" or a quote. A change of the element in the editor goes into the tag
+      # around that code.
+      it 'gives back the code of such a tag with a changed and a new attribute' do
+        changed = page.evaluate_script(<<~JS, '<div <%= a > "b" %> class="k">t</div>')
+          (function(markup){
+            var editor = tinymce.get('code'), body = editor.getBody();
+            editor.setContent(markup);
+            editor.dom.setAttrib(body.querySelector('div'), 'class', 'm');
+            editor.dom.setAttrib(body.querySelector('div'), 'title', 't');
+            return editor.getContent();
+          })(arguments[0])
+        JS
+
+        expect(changed.delete("\n")).to eq('<div <%= a > "b" %> class="m" title="t">t</div>')
+      end
+
+      it 'shows the element of such a tag in the editor' do
+        elements = page.evaluate_script(<<~JS, '<div <%= attrs %> class="k">t</div>')
+          (function(markup){
+            var editor = tinymce.get('code');
+            editor.setContent(markup);
+            return editor.getBody().querySelectorAll('div.k').length;
+          })(arguments[0])
+        JS
+
+        expect(elements).to eq(1)
+      end
+    end
+
     # The editor gets an element in the place of a start tag that it does not read, when its schema
     # holds that element. The end tag of the content then ends that element, and a read writes the
     # tag as it was written.

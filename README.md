@@ -145,6 +145,10 @@ page that loads the grid editor, a match also comes back in these places:
   markup comes back as it was written, from its start or from that match to its `>`. A start tag of
   an element with raw text also takes the text of that element, as the item before says. The start
   of that markup can also lie in other such markup, where a browser reads no tag.
+- In a tag with code outside a quoted attribute value, for example `<div <%= x %>>`. A browser ends
+  that tag at the `>` of the match, and the editor drops the match. The match is code of the page,
+  so the tag goes on to its own `>`, and it comes back as it was written. When another `<` comes
+  before that `>`, the tag ends at the end of the match.
 - In markup that nothing ends. A browser reads the content after the start of such markup as that
   markup, to the end of the content. The editor reads tags there, and drops a match that it reads
   in such a tag. Then that markup comes back as it was written, from its start to the end of the
@@ -186,7 +190,8 @@ page that loads the grid editor, a match also comes back in these places:
   for an element that the editor keeps, because the editor drops the tag of another element.
 - In a tag that the match holds a part of. A match can end with the `<` and the first characters of
   the tag name. It can also start in a tag and hold its `>`. The part of the match in the tag
-  stays in the content, and the tag stays a tag.
+  stays in the content, and the tag stays a tag. A part with a `<` is code: the item on a tag with
+  code applies to it.
 - At the start or the end of a processing instruction. A match can end with the `<?`, start with
   the `?>`, or end with the `?>`. It can also hold only the `<` or the `>`, or only the `?` before
   the `>`. Those characters stay in the content, as the start and the end of a tag do.
