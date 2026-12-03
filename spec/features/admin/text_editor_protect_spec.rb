@@ -2011,6 +2011,19 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(elements_and_content(content, 'em')).to eq([1, content])
     end
 
+    # The parser of the editor does not read a tag whose "<" a match holds, or that holds a match.
+    # It then read a tag in the attributes of that tag, where a browser reads none. A text area
+    # there took the rest of the content as its text. Thus the start of a tag at the end of a match
+    # counts only where a browser reads text.
+    ['<p>a @@b<x @@c<textarea y>t</p><p>d</p>', '<p>a <x @@c<textarea y>t</p><p>d</p>'].each do |content|
+      it "shows no text area for the match in the tag of #{content}" do
+        elements, read = elements_and_content(content, 'textarea')
+
+        expect(elements).to eq(0)
+        expect(read).to end_with('<p>d</p>')
+      end
+    end
+
     it 'gives back a match that ends with the "</" of the end tag of a script as it was written' do
       content = '<script>var a = "@@a</script><p>b</p>'
 

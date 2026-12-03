@@ -1692,6 +1692,9 @@ jQuery(function(){
         // A lookahead cannot read the text of an earlier match. A match that is only that
         // character does not count.
         var EARLIER = String.fromCharCode(0xFFFC);
+        // The first character of a probe of text for DOMParser. It is a part of no markup, so the read of
+        // the text around the probe does not change.
+        var TEXT_PROBE = String.fromCharCode(0xE000);
         var match_markers = function(name, as_text){
             var letters = "mce" + name + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "");
             var prefix = letters + "q", text_prefix = "0" + letters + "w";
@@ -1848,6 +1851,47 @@ jQuery(function(){
                 return marker;
             });
             if(!places.length && !inner.length) return copy;
+            // The parser of the editor reads no tag whose "<" a match holds. Thus it can read a tag in the
+            // attributes of that tag, where a browser reads none. For this reason, the start of a tag at
+            // the end of a match counts only where a browser reads text. DOMParser reads the content as
+            // it was written, with a probe of text before each such start. A probe in no Text node is in
+            // a tag, in an attribute value or in a comment, and its place does not count.
+            //
+            // A browser can split a long text into more than one Text node, so the search reads the Text
+            // nodes that follow each other as one text. A browser drops text in content with a frameset,
+            // and in a template after a col element. Such content gets no probe.
+            var probes = [], tails = Object.create(null);
+            tinymce.each(places, function(place){
+                if(!place.tail) return;
+                place.probe = sentinels.marker_for(probes, "");
+                tails[place.marker] = place;
+            });
+            var probed = !probes.length ? "" : shown(copy.replace(markers.found, function(marker){
+                var place = tails[marker];
+                if(!place) return markers.as_written(marker, parts);
+                return place.part.slice(0, place.part.length - place.tail.length) + TEXT_PROBE + place.probe + place.tail;
+            }));
+            if(probes.length && !/<frameset/i.test(probed) && !(/<template/i.test(probed) && /<col/i.test(probed))){
+                var in_text = Object.create(null);
+                var read_probes = function(node){
+                    for(var child = node.firstChild, data = ""; child; child = child.nextSibling){
+                        if(child.nodeType === 3){
+                            data += child.data;
+                            if(child.nextSibling && child.nextSibling.nodeType === 3) continue;
+                            if(data.indexOf(TEXT_PROBE) !== -1) data.replace(sentinels.found, function(probe){ in_text[probe] = true; return probe; });
+                            data = "";
+                        }
+                        if(child.nodeName === "TEMPLATE" && child.content) read_probes(child.content);
+                        read_probes(child);
+                    }
+                };
+                read_probes(new DOMParser().parseFromString(probed, "text/html"));
+                places = tinymce.grep(places, function(place){
+                    if(place.tail && !in_text[place.probe]) place.tail = "";
+                    return place.lead || place.tail || place.close;
+                });
+                if(!places.length && !inner.length) return copy;
+            }
             var rest_of = function(place){
                 return place.part.slice(place.lead.length, place.part.length - place.tail.length - place.close.length);
             };
