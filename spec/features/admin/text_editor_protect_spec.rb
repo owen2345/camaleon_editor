@@ -1004,7 +1004,12 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         '<div [w] class="k"><p>t</p></div><p>d</p>',
         '<ul><li [w]>one</li><li>two</li></ul>',
         '<p>a <span [w] class="icon"></span> c</p>',
-        '<p>a <B [w]>bold</B> c</p>'
+        '<p>a <B [w]>bold</B> c</p>',
+        # A match can end with the "<" of a start tag that the editor reads. The editor removes an
+        # empty element, and the "<" of the match would go with it. Thus such a tag is a kept tag too.
+        '<p>a @@b<em></em> c</p>',
+        '<p>a @@b<em> </em> c</p>',
+        '<p>a @@b<em></em>@@c<em></em> c</p>'
       ].each do |content|
         it "gives back the tag and the end tag of #{content} as they were written, also at a second save" do
           first = through_the_text_editor(content, id: 'element')
@@ -1024,6 +1029,23 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         JS
 
         expect(elements).to eq(1)
+      end
+
+      # The editor moves a list item out of a paragraph, and it drops a table cell outside a table.
+      [['<p>a @@b<li>x</li> c</p>', '@@b<li>x</li>'], ['<p>t</p>@@b<td>x</td>', '@@b<td>']].each do |content, kept|
+        it "gives back the match with the tag of the element that the editor moves or drops of #{content}" do
+          first = through_the_text_editor(content, id: 'element')
+
+          expect(first).to include(kept)
+          expect(through_the_text_editor(first, id: 'element').delete("\n")).to eq(first.delete("\n"))
+        end
+      end
+
+      # The editor drops an end tag that no start tag has. The match and that tag are one protected part.
+      it 'gives back a match that ends with the start of an end tag that the editor drops' do
+        content = '<p>a @@b</em> c</p>'
+
+        expect(through_the_text_editor(content, id: 'element').delete("\n")).to eq(content)
       end
 
       # The schema of the editor does not hold each element. The tag of such an element stays a

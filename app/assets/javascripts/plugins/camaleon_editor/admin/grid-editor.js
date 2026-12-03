@@ -1868,7 +1868,7 @@ jQuery(function(){
         // A ">" that ends no tag can end a comment, and thus change the reading after it. For this
         // reason, the parser reads the copy again with only the places that counted, until each
         // place counts.
-        var tag_ends_given_back = function(editor, markers, sentinels, copy, parts, shown){
+        var tag_ends_given_back = function(editor, markers, sentinels, copy, parts, shown, given){
             var places = [], inner = [], by_marker = Object.create(null);
             copy.replace(markers.found, function(marker, letters, at){
                 var part = markers.as_written(marker, parts), lead = /^[\/?]?>/.exec(part), rest = lead ? part.slice(lead[0].length) : part;
@@ -1960,9 +1960,14 @@ jQuery(function(){
                         if(place.close === "?") moved[place.closed] = true;
                         return place.lead + place.after + (rest_of(place) && atom(marker)) + place.before + place.tail + place.close + place.closed;
                     }).replace(before_end, function(found, sentinel){ return moved[sentinel] ? ">" + sentinel : found; }));
-                    var kind = "", open = null;
+                    var kind = "", open = null, open_end = false;
+                    // The parser gives no callback for an end tag that no open element has, and the editor drops
+                    // that tag. Thus the start of an end tag counts only when the callback of an end tag comes
+                    // next.
+                    var no_end_tag = function(){ if(open && open_end) delete counted[open]; };
                     var token = function(name){
                         return function(){
+                            if(name !== "end") no_end_tag();
                             kind = name;
                             open = null;
                         };
@@ -1970,6 +1975,7 @@ jQuery(function(){
                     new tinymce.html.SaxParser({
                         validate: false,
                         start: function(name, attributes){
+                            no_end_tag();
                             for(var a = 0; a < attributes.length; a++){
                                 var named = in_name.exec(attributes[a].name);
                                 if(!named) continue;
@@ -1985,18 +1991,22 @@ jQuery(function(){
                         doctype: token("doctype"),
                         pi: token("pi"),
                         text: function(value){
+                            no_end_tag();
                             if(open && value === tinymce.html.Entities.decode(text.slice(text.indexOf(open) + open.length))) delete counted[open];
                             open = null;
                             var first = sentinels.at_start(value), last = at_end.exec(value);
                             if(first && ends[first] && !/^(?:comment|cdata|doctype)$/.test(kind)) counted[first] = true;
                             if(first && closes[first] && kind === "pi") counted[first] = true;
-                            if(last && starts[last[0]] && /^<(?:\/?[A-Za-z]|\?[^\s\/<>])/.test(text.slice(text.indexOf(last[0]) + last[0].length))){
+                            var after_last = last && starts[last[0]] ? text.slice(text.indexOf(last[0]) + last[0].length) : "";
+                            if(/^<(?:\/?[A-Za-z]|\?[^\s\/<>])/.test(after_last)){
                                 counted[last[0]] = true;
                                 open = last[0];
+                                open_end = after_last.charAt(1) === "/";
                             }
                             kind = "text";
                         }
                     }, editor.schema).parse(text);
+                    no_end_tag();
                     all = true;
                     places = tinymce.grep(places, function(place){
                         if(place.lead && !counted[place.after]){
@@ -2072,10 +2082,13 @@ jQuery(function(){
             if(more) settled();
             by_marker = Object.create(null);
             tinymce.each(places, function(place){ by_marker[place.marker] = place; });
-            return copy.replace(markers.found, function(marker){
+            // given takes the marker of each match whose end gave back the start of a start tag.
+            return copy.replace(markers.found, function(marker, letters, at){
                 var place = by_marker[marker];
                 if(!place) return marker;
-                return place.lead + (rest_of(place) && markers.marker_for(parts, rest_of(place))) + place.tail + place.close;
+                var rest = rest_of(place) && markers.marker_for(parts, rest_of(place));
+                if(given && rest && place.tail && /^<[A-Za-z]/.test(place.tail + copy.substr(at + marker.length, 1))) given[rest] = true;
+                return place.lead + rest + place.tail + place.close;
             });
         };
 
@@ -2639,7 +2652,11 @@ jQuery(function(){
                         var node = nodes[n], value = node.attr("data-mce-kept-tag"), tag = kept_tags[value];
                         node.attr("data-mce-kept-tag", null);
                         // The check before a write counts the elements that a read gives.
-                        if(tags_read) tags_read[value] = (tags_read[value] || 0) + 1;
+                        // It also gives the text of the node before each element.
+                        if(tags_read){
+                            tags_read[value] = (tags_read[value] || 0) + 1;
+                            if(node.prev && typeof node.prev.value === "string") tags_read["prev " + value] = (tags_read["prev " + value] || "") + node.prev.value;
+                        }
                         if(tag === undefined || tags_read) continue;
                         var start = new tinymce.html.Node("#text", 3), end = new tinymce.html.Node("#text", 3);
                         start.raw = end.raw = true;
@@ -2686,9 +2703,11 @@ jQuery(function(){
                 // A match can start with the end of a tag, or end with the start of a tag. Those
                 // characters stay in the copy, as in matches_protected_once. Thus DOMParser reads
                 // that tag, and a comment after it.
+                var given = Object.create(null), any_given = false;
                 copy = tag_ends_given_back(editor, markers, sentinels, copy, parts, function(text){
                     return hidden.as_written(text, protect_comments);
-                });
+                }, given);
+                for(var given_marker in given) any_given = true;
                 // A match can hold a "<!--" that the match does not close. A browser can start a comment
                 // there, and that comment ends after the match. In the copy, the marker hides that "<!--".
                 // For this reason, the copy writes such a match as the marker of its head, the "<!--" and
@@ -3181,7 +3200,7 @@ jQuery(function(){
                         return literal_reads ? literal_reads[markup.probe] === true : markup_read_after(written_before(markup.start), probe);
                     });
                 }
-                if(!texts.length && !whole.length && !ends.length && !any_shown && !literal.length && !/<!---?>/.test(copy) && !COMMENT_START_IN_MARKUP.test(copy) && !COMMENT_START_AFTER_QUOTE.test(copy) && copy.indexOf("<!DOCTYPE") === -1) return;
+                if(!texts.length && !whole.length && !ends.length && !any_shown && !literal.length && !any_given && !/<!---?>/.test(copy) && !COMMENT_START_IN_MARKUP.test(copy) && !COMMENT_START_AFTER_QUOTE.test(copy) && copy.indexOf("<!DOCTYPE") === -1) return;
                 // The number of comments of each text in the content.
                 var in_content = Object.create(null), found = [];
                 tinymce.each(browser_comments(has_code ? as_code_written(copy) : e.content), function(text){ in_content[text] = (in_content[text] || 0) + 1; });
@@ -3567,6 +3586,24 @@ jQuery(function(){
                 //
                 // A tag ends at the first ">" outside a quoted attribute value, and other markup at the first
                 // ">". A ">" in a later match needs no part either: the editor gets that match as a comment.
+                // The editor gets an element for a start tag of an element that its schema holds, unless
+                // the element has raw text. DOMParser reads the tag with the markers, and gives the
+                // attributes that hold no match: the element of the editor gets them, so that it shows as
+                // the page shows it. element_for gives that element for the markup of a tag, or null.
+                // The editor removes the space after a br element, so the tag of a br stays a protected part.
+                var element_for = function(markup){
+                    var named = /^<([A-Za-z][^\t\n\f\r \/>]*)/.exec(markup.text), name = named ? named[1].toLowerCase() : "";
+                    if(!named || name === "br" || !editor.schema.getElementRule(name)) return null;
+                    var read_tag = new DOMParser().parseFromString("<template>" + markup.lead + copy.slice(markup.from, markup.end) + "</template>", "text/html").querySelector("template").content.firstElementChild;
+                    if(!read_tag || read_tag.localName !== name) return null;
+                    var element = {name: named[1], at: markup.at, from: markup.from, lead: markup.lead, attributes: "", short: !!editor.schema.getShortEndedElements()[name]};
+                    for(var a = 0; a < read_tag.attributes.length; a++){
+                        var attribute = read_tag.attributes[a];
+                        if(!/^[A-Za-z][A-Za-z0-9_:.\-]*$/.test(attribute.name) || /^(?:on|data-mce-)/i.test(attribute.name) || either.test(attribute.name + " " + attribute.value)) continue;
+                        element.attributes += " " + attribute.name + "=\"" + attribute.value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + "\"";
+                    }
+                    return element;
+                };
                 var unread = [];
                 copy.replace(markers.found, function(marker, letters, at){
                     var held = holds[at], extent = held && held.show && !in_match_text(at) ? markup_extent(at + marker.length, held.shown) : null;
@@ -3674,23 +3711,7 @@ jQuery(function(){
                                 return false;
                             });
                         }
-                        // The editor gets an element for a start tag of an element that its schema holds, unless
-                        // the element has raw text. DOMParser reads the tag with the markers, and gives the
-                        // attributes that hold no match: the element of the editor gets them, so that it shows as
-                        // the page shows it.
-                        var named = !markup.raw && !markup.plain && /^<([A-Za-z][^\t\n\f\r \/>]*)/.exec(markup.text), element = null;
-                        // The editor removes the space after a br element, so the tag of a br stays a protected part.
-                        if(named && named[1].toLowerCase() !== "br" && editor.schema.getElementRule(named[1].toLowerCase())){
-                            var read_tag = new DOMParser().parseFromString("<template>" + markup.lead + copy.slice(markup.from, markup.end) + "</template>", "text/html").querySelector("template").content.firstElementChild;
-                            if(read_tag && read_tag.localName === named[1].toLowerCase()){
-                                element = {name: named[1], at: markup.at, from: markup.from, lead: markup.lead, attributes: "", short: !!editor.schema.getShortEndedElements()[named[1].toLowerCase()]};
-                                for(var a = 0; a < read_tag.attributes.length; a++){
-                                    var attribute = read_tag.attributes[a];
-                                    if(!/^[A-Za-z][A-Za-z0-9_:.\-]*$/.test(attribute.name) || /^(?:on|data-mce-)/i.test(attribute.name) || either.test(attribute.name + " " + attribute.value)) continue;
-                                    element.attributes += " " + attribute.name + "=\"" + attribute.value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + "\"";
-                                }
-                            }
-                        }
+                        var named = !markup.raw && !markup.plain && /^<([A-Za-z][^\t\n\f\r \/>]*)/.exec(markup.text), element = named ? element_for(markup) : null;
                         unread_to = markup.end;
                         kept.push({start: markup.start, end: markup.end, rest: markup.rest, open: !!markup.open, tag_name: named ? named[1].toLowerCase() : "", element: element, comments: [[markup.start, markup.end]]});
                     });
@@ -3717,31 +3738,34 @@ jQuery(function(){
                 // The editor reads no element at a start tag that stays a protected part, so it drops the end
                 // tag of that element. Thus that end tag is a protected part too. end_tag_parts gives those
                 // parts.
-                var tagged = Object.create(null);
-                tinymce.each(kept, function(part){
-                    part.end_tag = null;
-                    if(part.tag_name && !editor.schema.getShortEndedElements()[part.tag_name]) (tagged[part.tag_name] = tagged[part.tag_name] || []).push([part.end, 0, part]);
-                });
-                for(var tagged_name in tagged){
-                    var tags = tagged[tagged_name], range = 0, opened = [];
-                    var named_tag = new RegExp("<(/?)" + tagged_name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&") + "(?=[\\t\\n\\f\\r />])[^<>]*>", "gi");
-                    copy.replace(named_tag, function(found, slash, place){
-                        tags.push([place, slash ? 2 : 1, found.length]);
-                        return found;
+                var pair_end_tags = function(){
+                    var tagged = Object.create(null);
+                    tinymce.each(kept, function(part){
+                        part.end_tag = null;
+                        if(part.tag_name && !editor.schema.getShortEndedElements()[part.tag_name]) (tagged[part.tag_name] = tagged[part.tag_name] || []).push([part.end, 0, part]);
                     });
-                    tags.sort(function(a, b){ return a[0] - b[0] || a[1] - b[1]; });
-                    for(var t = 0; t < tags.length; t++){
-                        var tag_place = tags[t][0], kind = tags[t][1];
-                        if(kind === 0){
-                            opened.push(tags[t][2]);
-                            continue;
+                    for(var tagged_name in tagged){
+                        var tags = tagged[tagged_name], range = 0, opened = [];
+                        var named_tag = new RegExp("<(/?)" + tagged_name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&") + "(?=[\\t\\n\\f\\r />])[^<>]*>", "gi");
+                        copy.replace(named_tag, function(found, slash, place){
+                            tags.push([place, slash ? 2 : 1, found.length]);
+                            return found;
+                        });
+                        tags.sort(function(a, b){ return a[0] - b[0] || a[1] - b[1]; });
+                        for(var t = 0; t < tags.length; t++){
+                            var tag_place = tags[t][0], kind = tags[t][1];
+                            if(kind === 0){
+                                opened.push(tags[t][2]);
+                                continue;
+                            }
+                            while(range < kept.length && kept[range].end <= tag_place) range++;
+                            if((range < kept.length && kept[range].start <= tag_place) || in_match_text(tag_place)) continue;
+                            var ended = kind === 1 ? opened.push(null) && null : opened.pop();
+                            if(ended) ended.end_tag = [tag_place, tag_place + tags[t][2]];
                         }
-                        while(range < kept.length && kept[range].end <= tag_place) range++;
-                        if((range < kept.length && kept[range].start <= tag_place) || in_match_text(tag_place)) continue;
-                        var ended = kind === 1 ? opened.push(null) && null : opened.pop();
-                        if(ended) ended.end_tag = [tag_place, tag_place + tags[t][2]];
                     }
-                }
+                };
+                pair_end_tags();
                 var end_tag_parts = function(){
                     var end_tags = [];
                     tinymce.each(kept, function(part){
@@ -3754,7 +3778,7 @@ jQuery(function(){
                 // the editor can put an element of its own between a comment and the element. An empty
                 // comment of the protect setting follows the start tag, so that the editor does not remove
                 // the element when it is empty.
-                tinymce.each(kept, function(part){
+                var place_element = function(part){
                     var tag = part.element;
                     if(!tag) return;
                     var holder = tag.at === undefined ? "" : part_written(copy.slice(tag.at, tag.from));
@@ -3765,7 +3789,8 @@ jQuery(function(){
                     var head = tag.at === undefined ? "" : part_written(copy.slice(part.start, tag.at)) + holder.slice(0, holder.length - tag.lead.length);
                     tag.id = tag_id(head + tag.lead + part_written(copy.slice(tag.from, part.end)), tag.name, !!part.end_tag);
                     tag.placed = "<" + tag.name + " data-mce-kept-tag=\"" + tag.id + "\"" + tag.attributes + ">" + (tag.short ? "" : "<!--mce:protected -->");
-                });
+                };
+                tinymce.each(kept, place_element);
                 var by_start = function(a, b){ return a.start - b.start; };
                 // The editor drops an element in a place where its schema does not allow it, and it makes
                 // more than one element of a tag where it repairs the content. The tag and its matches
@@ -3774,14 +3799,37 @@ jQuery(function(){
                 // do at a write. The serializer of the editor then reads the result, as it does at a read. A
                 // tag that does not give exactly one element there stays a protected part. The check goes
                 // again after such a tag, because the other elements can change with it.
-                for(var checks = 0, changed = true; changed && checks < 4 && kept.some(function(part){ return part.element; }); checks++){
+                //
+                // A match can end with the start of a start tag, and tag_ends_given_back gives that start back
+                // to the editor. The editor then reads the tag, but it removes an empty element, and it drops
+                // or moves an element in a place where its schema does not allow it. The start of the tag in
+                // the match is then lost. For this reason, the check also reads each such tag with the
+                // attribute. A tag that gives no element after the comment of its match becomes a kept tag
+                // too, with the match as the text before it.
+                var given_tags = [], given_numbers = Object.create(null);
+                if(any_given) copy.replace(markers.found, function(marker, letters, at){
+                    if(!given[marker] || !/^<[A-Za-z]/.test(copy.substr(at + marker.length, 2))) return marker;
+                    given_numbers[marker] = given_tags.push({marker: marker, at: at}) - 1;
+                    return marker;
+                });
+                var marker_and_tag = new RegExp("(" + markers.found.source + ")(<[A-Za-z][^\\t\\n\\f\\r />]*)", "g");
+                var kept_given_tag = function(tag){
+                    var from = tag.at + tag.marker.length, extent = markup_extent(from, ""), start = rest_starts[tag.at] !== undefined ? rest_starts[tag.at] : tag.at;
+                    if(!extent || in_match_text(tag.at) || in_match_text(extent.end - 1) || RAW_TEXT_TAG.test(extent.text) || PLAINTEXT_TAG.test(extent.text)) return null;
+                    if(kept.some(function(part){ return part.start < extent.end && part.end > start; })) return null;
+                    var markup = {start: start, end: extent.end, text: extent.text, at: tag.at, from: from, lead: ""}, named = /^<([A-Za-z][^\t\n\f\r \/>]*)/.exec(extent.text);
+                    return {start: start, end: extent.end, rest: "", open: false, tag_name: named ? named[1].toLowerCase() : "", element: element_for(markup), comments: [[start, extent.end]]};
+                };
+                for(var checks = 0, changed = true; changed && checks < 5 && (given_tags.length || kept.some(function(part){ return part.element; })); checks++){
                     var with_elements = "", elements_to = 0, in_editor = Object.create(null), checked = kept.concat(end_tag_parts()).sort(by_start);
                     tinymce.each(checked, function(part, number){
                         var placed = part.element ? part.element.placed.replace("data-mce-kept-tag=\"" + part.element.id + "\"", "data-mce-kept-tag=\"" + number + "\"") : "<!--mce:protected-->";
                         with_elements += copy.slice(elements_to, part.start) + placed;
                         elements_to = part.end;
                     });
-                    with_elements = (with_elements + copy.slice(elements_to)).replace(markers.found, function(marker){ return "<!--mce:protected " + marker + "-->"; });
+                    with_elements = (with_elements + copy.slice(elements_to)).replace(marker_and_tag, function(found, marker, letters, tag){
+                        return given_numbers[marker] === undefined ? found : marker + tag + " data-mce-kept-tag=\"g" + given_numbers[marker] + "\"";
+                    }).replace(markers.found, function(marker){ return "<!--mce:protected " + marker + "-->"; });
                     var parsed = editor.parser.parse(hidden.as_written(with_elements, protect_comments), {isRootContent: true, insert: true});
                     var as_set = new DOMParser().parseFromString("<body>" + new tinymce.html.Serializer({}, editor.schema).serialize(parsed), "text/html");
                     tags_read = in_editor;
@@ -3796,6 +3844,21 @@ jQuery(function(){
                         part.element = null;
                         changed = true;
                     });
+                    var more_kept = [];
+                    given_tags = tinymce.grep(given_tags, function(tag){
+                        var value = "g" + given_numbers[tag.marker];
+                        if(in_editor[value] && (in_editor["prev " + value] || "").indexOf(tag.marker) !== -1) return true;
+                        var part = kept_given_tag(tag);
+                        delete given_numbers[tag.marker];
+                        if(part) more_kept.push(part);
+                        return false;
+                    });
+                    if(more_kept.length){
+                        kept = kept.concat(more_kept).sort(by_start);
+                        pair_end_tags();
+                        tinymce.each(kept, place_element);
+                        changed = true;
+                    }
                 }
                 kept = kept.concat(end_tag_parts()).sort(by_start);
                 tinymce.each(kept, function(part){

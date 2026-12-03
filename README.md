@@ -149,6 +149,11 @@ page that loads the grid editor, a match also comes back in these places:
   as it was written, and the end tag with the name of that tag. Thus a change of the attributes of
   that element in the editor is not kept. The tag of a `br`, or of an element that the editor
   repeats or drops, stays a protected part. Then the end tag of the element is a protected part too.
+- At the start of a tag that the editor reads but does not keep in its place. A match can end with
+  the `<` of a start tag. The editor removes an empty element, and it drops or moves an element in
+  a place where its schema does not allow it. The `<` of the match would go with that element, so
+  such a tag is kept as the item before says. A match can also end with the `</` of an end tag
+  that no start tag has. The editor drops that tag, so the match and the tag come back as one part.
 - Before the `>` that ends markup with such a `<!--`. That `>` can be in the match, also in a
   `-->`, or in the text `<!--mce:protected …-->`. A `>` in a quoted attribute value does not end
   an end tag, also before the match or before the `<!--`. Such markup other than a start tag comes
