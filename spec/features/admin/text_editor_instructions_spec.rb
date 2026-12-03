@@ -190,6 +190,21 @@ RSpec.describe 'a processing instruction at the root of a text editor', :js do
     expect(after_a_key_that_changes_nothing('<p>a</p><?x d?><p>b</p>')).to eq([false, 0, false])
   end
 
+  # TinyMCE writes the text of a processing instruction encoded, at each write and at each read, and
+  # it does not decode that text. Thus each save encodes the text one more time.
+  [
+    '<p>a</p><?php if ($a < $b) { echo "x&y"; } ?><p>b</p>',
+    '<p>a <?php echo $a > 1 ? "y" : "n"; ?> b</p>',
+    '<p>a</p><?x b &amp; c ?><p>d</p>',
+    '<p>a</p><?x é ?><p>d</p>'
+  ].each do |content|
+    it "gives back the text of the processing instruction of #{content} as it was written at a second save" do
+      instruction = /<\?[\s\S]*?\?>/
+
+      expect(after_a_second_save(content)[instruction]).to eq(content[instruction])
+    end
+  end
+
   # TinyMCE writes a line break after a processing instruction. At the next read, it puts that line
   # break in a paragraph when no block comes after it.
   ['<p>a</p><?x d?><!-- n --><p>b</p>', '<p>a</p><?x d?><?x e?><p>b</p>'].each do |content|

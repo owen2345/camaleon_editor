@@ -4420,6 +4420,38 @@ jQuery(function(){
             });
         }
 
+        // TinyMCE writes the text of a processing instruction encoded, at each write and at each read.
+        // It does not decode that text. Thus "<?x a < b ?>" comes back as "<?x a &amp;lt; b ?>", and
+        // each save encodes it one more time. For this reason, before each read, a sentinel goes into
+        // the copy of each processing instruction whose text the editor would change. After the read,
+        // the text after a sentinel is decoded two times: for the write and for the read.
+        // Limit: a read with no_events gives no PreProcess and no PostProcess, and stays as TinyMCE
+        // makes it.
+        var instructions_as_written = function(editor){
+            var sentinel = "mceinstruction" + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "x";
+            var marked = new RegExp("(<\\?[^\\s\\/<>]+ )" + sentinel + "([\\w\\W]*?\\?>)", "g");
+            editor.on("PreProcess", function(e){
+                if(!e.node || !e.node.ownerDocument) return;
+                var roots = [e.node], node;
+                // The content of a template element is not in the tree of the document.
+                for(var r = 0; r < roots.length; r++){
+                    // elements and processing instructions
+                    var walker = roots[r].ownerDocument.createTreeWalker(roots[r], 1 | 64, null, false);
+                    while((node = walker.nextNode())){
+                        if(node.nodeType === 1){
+                            if(node.nodeName === "TEMPLATE" && node.content) roots.push(node.content);
+                        }
+                        else if(/[^\t\n\r\x20-\x7e]|&/.test(node.data)) node.data = sentinel + node.data;
+                    }
+                }
+            });
+            editor.on("PostProcess", function(e){
+                if(typeof e.content !== "string" || e.content.indexOf(sentinel) === -1) return;
+                var decode = tinymce.html.Entities.decode;
+                e.content = e.content.replace(marked, function(found, start, text){ return start + decode(decode(text)); });
+            });
+        }
+
         // The field has a third writer. Before the page unloads, each text editor writes its raw
         // content into its field: the markup of the editor, with each script under the type that
         // the editor gives it. If the author cancels the unload at the unsaved-changes prompt, the
@@ -4449,7 +4481,7 @@ jQuery(function(){
             });
         }
 
-        // Each text editor of the page gets the thirteen hooks when TinyMCE adds it, before it reads its
+        // Each text editor of the page gets the fourteen hooks when TinyMCE adds it, before it reads its
         // settings. The hooks of core do not reach each editor. The settings hook runs when core
         // makes its settings, and the editor hooks run from the setup of those settings. A page can
         // add its own lists to the settings of core, pass its own setup, or set up an editor
@@ -4466,6 +4498,7 @@ jQuery(function(){
             page_break_separators_kept(added.editor);
             undo_levels_without_marks(added.editor);
             root_instructions_kept(added.editor);
+            instructions_as_written(added.editor);
             content_at_unload(added.editor);
             grid_takes_text_editor(added.editor);
         });

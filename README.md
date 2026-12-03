@@ -95,6 +95,9 @@ of its content. An example is `<?x d?>` between two paragraphs.
 - An undo gives the processing instruction back. Without the plugin, TinyMCE loses it in a browser
   that makes a node of a processing instruction.
 - A second save adds no empty paragraph after it.
+- The text of each processing instruction comes back as it was written. Without the plugin,
+  TinyMCE encodes that text one more time at each save: `<?x a < b ?>` becomes
+  `<?x a &amp;lt; b ?>`. A read with `no_events` still gives the encoded text.
 
 ### Parts that the protect setting keeps
 
