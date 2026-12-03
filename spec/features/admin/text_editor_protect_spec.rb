@@ -1149,6 +1149,18 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         end
       end
 
+      # The editor reads a comment from a "<!--" to the next "-->". A browser reads no comment at a
+      # "<!--" in a tag. The comment of a match after that "<!--" would end the comment of the editor,
+      # and the match would come back as the text of a protect comment.
+      it 'gives back a match after a "<!--" in a tag whose "<" a match holds, and no text of a protect comment' do
+        content = '@@b<textarea y="<!-- [w]'
+        first = through_the_text_editor(content, id: 'element')
+
+        expect(first).not_to include('mce:protected')
+        expect(first.scan(/@@b<|\[w\]/).size).to eq(2)
+        expect(through_the_text_editor(first, id: 'element')).to eq(first)
+      end
+
       # The editor drops an end tag that no start tag has. The match and that tag are one protected part.
       it 'gives back a match that ends with the start of an end tag that the editor drops' do
         content = '<p>a @@b</em> c</p>'

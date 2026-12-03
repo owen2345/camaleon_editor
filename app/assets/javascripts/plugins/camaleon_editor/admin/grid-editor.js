@@ -2018,7 +2018,11 @@ jQuery(function(){
                         start: function(name, attributes){
                             no_end_tag();
                             for(var a = 0; a < attributes.length; a++){
-                                var named = in_name.exec(attributes[a].name);
+                                var named = in_name.exec(attributes[a].name), value = attributes[a].value || "";
+                                // A protect comment of the content can end the tag in the same way. The parser then
+                                // gives the start of that comment as an attribute name, or the comment after an open
+                                // quotation mark as a value.
+                                if(open && !named && (/--mce:protected$/.test(attributes[a].name) || /^["'][^"']*<!--mce:protected/.test(value))) delete counted[open];
                                 if(!named) continue;
                                 in_tag[named[0]] = true;
                                 if(open) delete counted[open];
@@ -3421,7 +3425,24 @@ jQuery(function(){
                     });
                     around = outer;
                 }
-                if(!texts.length && !whole.length && !ends.length && !any_shown && !literal.length && !any_given && !/<!---?>/.test(copy) && !COMMENT_START_IN_MARKUP.test(copy) && !COMMENT_START_AFTER_QUOTE.test(copy) && copy.indexOf("<!DOCTYPE") === -1) return;
+                // The parser of the editor reads a comment from each "<!--" that it reads to the next "-->".
+                // A browser reads no comment at a "<!--" in a tag, for example in a tag whose "<" a match
+                // holds. The comment of a match after that "<!--" then ends the comment of the editor, and the
+                // match comes back as the text of a protect comment. comment_before_match says whether a
+                // "<!--" outside a protected part comes before such a match, with no "-->" between them.
+                var kept_at = function(place){
+                    return (kept || []).some(function(part){ return part.start <= place && part.end > place; });
+                };
+                var comment_before_match = function(){
+                    for(var start = copy.indexOf("<!--"), end = 0; start !== -1; start = copy.indexOf("<!--", end)){
+                        var close = copy.indexOf("-->", start + 4);
+                        end = close === -1 ? copy.length : close + 3;
+                        var held = kept_at(start) ? -1 : copy.slice(start, end).search(markers.found);
+                        if(held !== -1 && !kept_at(start + held)) return true;
+                    }
+                    return false;
+                };
+                if(!comment_before_match() && !texts.length && !whole.length && !ends.length && !any_shown && !literal.length && !any_given && !/<!---?>/.test(copy) && !COMMENT_START_IN_MARKUP.test(copy) && !COMMENT_START_AFTER_QUOTE.test(copy) && copy.indexOf("<!DOCTYPE") === -1) return;
                 // The number of comments of each text in the content.
                 var in_content = Object.create(null), found = [];
                 tinymce.each(browser_comments(has_code ? as_code_written(copy) : e.content), function(text){ in_content[text] = (in_content[text] || 0) + 1; });
@@ -3959,6 +3980,47 @@ jQuery(function(){
                         kept.push({start: markup.start, end: markup.end, rest: markup.rest, open: !!markup.open, tag_name: named ? named[1].toLowerCase() : "", element: element, comments: [[markup.start, markup.end]]});
                     });
                 }
+                // For this reason, the parser of the editor reads the content as the editor gets it. There
+                // each match is a comment of the protect setting, and each protected part is one such comment.
+                // A comment whose text holds the start of the comment of a match is such a comment of the
+                // editor. It becomes a protected part: from the first "<!--" after the last end of a comment,
+                // to the "-->" after that match, or to the end of the match.
+                var comment_kept = false;
+                if(comment_before_match()){
+                    var net_pieces = [], net_view = "", net_to = 0, broken = [];
+                    tinymce.each(kept, function(part){ net_pieces.push([part.start, part.end, "<!--mce:protected-->"]); });
+                    for(var net_rest in rest_starts) net_pieces.push([rest_starts[net_rest], Number(net_rest), ""]);
+                    net_pieces.sort(function(a, b){ return a[0] - b[0] || a[1] - b[1]; });
+                    tinymce.each(net_pieces, function(piece){
+                        if(piece[0] < net_to) return;
+                        net_view += copy.slice(net_to, piece[0]) + piece[2];
+                        net_to = piece[1];
+                    });
+                    net_view = (net_view + copy.slice(net_to)).replace(markers.found, function(marker){ return "<!--mce:protected " + marker + "-->"; });
+                    new tinymce.html.SaxParser({
+                        validate: false,
+                        comment: function(text){
+                            var from = text.indexOf("<!--mce:protected "), held = from === -1 ? -1 : text.slice(from).search(markers.found);
+                            if(held !== -1) broken.push(markers.at_start(text.slice(from + held)));
+                        }
+                    }, editor.schema).parse(hidden.as_written(net_view, protect_comments));
+                    tinymce.each(broken, function(marker){
+                        var at = marker ? copy.indexOf(marker) : -1;
+                        if(at === -1 || kept_at(at) || in_match_text(at)) return;
+                        // The last end of a comment before the match: a "-->", a protected part or another match.
+                        var lower = copy.lastIndexOf("-->", at) === -1 ? 0 : copy.lastIndexOf("-->", at) + 3;
+                        tinymce.each(kept, function(part){ if(part.end <= at) lower = Math.max(lower, part.end); });
+                        next_marker.lastIndex = lower;
+                        for(var other = next_marker.exec(copy); other && other.index < at; other = next_marker.exec(copy)) lower = other.index + other[0].length;
+                        var start = copy.indexOf("<!--", lower), after = at + marker.length, closed = /--!?>/.exec(copy.slice(after));
+                        var end = closed ? after + closed.index + closed[0].length : after;
+                        if(start === -1 || start > at || in_match_text(start)) return;
+                        if(kept.some(function(part){ return (part.start < start && part.end > start) || (part.start < end && part.end > end); })) return;
+                        kept = kept.filter(function(part){ return part.end <= start || part.start >= end; });
+                        kept.push({start: start, end: end, rest: "", open: false, tag_name: "", element: null, comments: [[start, end]]});
+                        comment_kept = true;
+                    });
+                }
                 kept.sort(function(a, b){ return a.start - b.start; });
                 // A protected part writes the characters of its comments with encoded, and the text
                 // of a match outside them with outside. comments gives the start and the end of each
@@ -4160,7 +4222,7 @@ jQuery(function(){
                     at = part.end;
                 });
                 e.content = as_written(content + copy.slice(at));
-                return any_shown || any_given || literal.length > 0 || kept.some(function(part){ return part.element || part.tag_name || part.open || part.rest; });
+                return any_shown || any_given || comment_kept || literal.length > 0 || kept.some(function(part){ return part.element || part.tag_name || part.open || part.rest; });
             };
             // The editor repairs content that is not well formed, and a read writes each kept tag as it
             // was written. The next write can then read other content: for example, the editor gives an

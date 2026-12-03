@@ -174,6 +174,10 @@ page that loads the grid editor, a match also comes back in these places:
   before says. Such a tag of an element with raw text is one part with its text and its end tag.
 - At the start of an end tag that no start tag has. A match can end with the `</` of that tag. The
   editor drops that tag, so the match and the tag come back as one part.
+- In a comment that only the editor reads. The editor reads a comment from each `<!--` to the next
+  `-->`. It does so also in a tag whose `<` a match holds, where a browser reads none. A match
+  after that `<!--` would come back as the text `<!--mce:protected …-->`. Thus that text comes back
+  as it was written, from the `<!--` to the `-->` after the match.
 - Before the `>` that ends markup with such a `<!--`. That `>` can be in the match, also in a
   `-->`, or in the text `<!--mce:protected …-->`. A `>` in a quoted attribute value does not end
   an end tag, also before the match or before the `<!--`. Such markup other than a start tag comes
