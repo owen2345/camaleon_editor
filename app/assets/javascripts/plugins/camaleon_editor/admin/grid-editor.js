@@ -2842,9 +2842,14 @@ jQuery(function(){
                 // with the probes before the part. states gives HTML or FOREIGN for a start where a
                 // browser reads markup.
                 //
-                // A browser drops text in content with a frameset. A probe in a CDATA section of an svg
-                // or a math element is text too. There a read of DOMParser from the last safe place
-                // tests the match, as it tests whether markup is open before the match.
+                // A browser drops text in content with a frameset, and in a template after a col element.
+                // Content with a frameset, or with a template and a col element, gets no probe read. A
+                // probe in a CDATA section of an svg or a math element is text too. In those cases, a
+                // read of DOMParser from the last safe place tests the match, as it tests whether markup
+                // is open before the match.
+                //
+                // A browser can split a long text into more than one Text node. Thus read_probes reads
+                // the Text nodes that follow each other as one text.
                 var open_from = -1, TAG = /^<(?:\/?[a-z]|!doctype)/i, MARK = String.fromCharCode(0xE000);
                 var RAW_TEXT = /^(?:script|style|textarea|title|xmp|iframe|noembed|noframes|plaintext)$/i, HTML = "html", FOREIGN = "foreign";
                 var holds = Object.create(null), probes = [], probed = "", probed_to = 0, states = Object.create(null);
@@ -2882,15 +2887,20 @@ jQuery(function(){
                     var close = probed.indexOf(">", held.start);
                     return close === -1 || close >= held.before || (held.comment !== -1 && !COMMENT_END.test(probed.slice(held.comment + 4, held.before)));
                 };
-                var text_probes = probes.length > 0 && !/<frameset/i.test(probed);
+                var text_probes = probes.length > 0 && !/<frameset/i.test(probed) && !(/<template/i.test(probed) && /<col/i.test(probed));
                 var read_probes = function(node, element){
-                    for(var child = node.firstChild; child; child = child.nextSibling){
-                        if(child.nodeType === 3 && element && child.data.indexOf(MARK) !== -1){
-                            var state = element.namespaceURI !== HTML_ELEMENT ? FOREIGN : RAW_TEXT.test(element.nodeName) ? "" : HTML;
-                            sentinels.as_written(child.data, probes, function(place){
-                                states[place] = state;
-                                return "";
-                            });
+                    for(var child = node.firstChild, data = ""; child; child = child.nextSibling){
+                        if(child.nodeType === 3 && element){
+                            data += child.data;
+                            if(child.nextSibling && child.nextSibling.nodeType === 3) continue;
+                            if(data.indexOf(MARK) !== -1){
+                                var state = element.namespaceURI !== HTML_ELEMENT ? FOREIGN : RAW_TEXT.test(element.nodeName) ? "" : HTML;
+                                sentinels.as_written(data, probes, function(place){
+                                    states[place] = state;
+                                    return "";
+                                });
+                            }
+                            data = "";
                         }
                         if(child.nodeName === "TEMPLATE" && child.content) read_probes(child.content, child);
                         read_probes(child, child);

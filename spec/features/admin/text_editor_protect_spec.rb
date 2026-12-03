@@ -1270,6 +1270,17 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(through_the_text_editor(content, id: 'ends').delete("\n")).to eq(content)
     end
 
+    # In a template after a col element, a browser drops text, and it still reads markup there.
+    # The second read shows the start of markup that a match holds there too.
+    it 'gives back a comment with a match after such markup in a template with a col element' do
+      set_up_text_editors(%w[ends], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<[!?\\/]/g, /<%[\\s\\S]*?%>/g]})
+      JS
+      content = '<template><col>@@b<!x <!-- > c</template><!-- n <% y %> --><p>d</p>'
+
+      expect(through_the_text_editor(content, id: 'ends')).to include('<!-- n <% y %> -->')
+    end
+
     # A match can also hold the start of a tag with a "<!--". That start is the "</" of an end tag,
     # or the "<" of a start tag. The second read shows that start too. A later match can hold the
     # ">" that ends the tag.
