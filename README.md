@@ -146,9 +146,13 @@ page that loads the grid editor, a match also comes back in these places:
   an element with raw text also takes the text of that element, as the item before says.
 - In a start tag that the editor does not read, with its element. For an element that the editor
   keeps, the editor gets an element in the place of that tag, and shows it. A read writes the tag
-  as it was written, and the end tag with the name of that tag. Thus a change of the attributes of
-  that element in the editor is not kept. The tag of a `br`, or of an element that the editor
-  repeats or drops, stays a protected part. Then the end tag of the element is a protected part too.
+  as it was written, and the end tag with the name of that tag. The tag of a `br`, or of an element
+  that the editor repeats or drops, stays a protected part. Then the end tag of the element is a
+  protected part too.
+- In such a tag after a change of its element in the editor. A read writes a changed attribute, a
+  new attribute and a changed element name into the tag as it was written. It removes an attribute
+  that the editor removed. The matches and the other attributes of the tag stay as they were
+  written.
 - At the start of a tag that the editor reads but does not keep in its place. A match can end with
   the `<` of a start tag. The editor removes an empty element, and it drops or moves an element in
   a place where its schema does not allow it. The `<` of the match would go with that element, so
@@ -221,6 +225,8 @@ Limits:
   as it was written when the editor reads the comment, or when the comment holds a match. That text
   also ends a comment that starts in a match, when no other `<` of the content comes before it.
 - A style change in the editor, for example an alignment, loses a match in that style attribute.
+  In a tag that the editor does not read, a change of an attribute loses a match in the value of
+  that attribute.
 - With `media_filter_html: true`, the media plugin writes each style attribute of media content
   again. A match that is a whole declaration then comes back as the escaped comment, and a match
   in a color value comes back in lowercase.

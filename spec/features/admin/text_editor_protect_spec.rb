@@ -1048,6 +1048,46 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         expect(through_the_text_editor(content, id: 'element').delete("\n")).to eq(content)
       end
 
+      # The author can change the element of a kept tag in the editor. A read writes each changed
+      # attribute and a changed name into the tag as it was written, and keeps the match.
+      [
+        ['<p>a <a href="u" [w]>link</a> c</p>', 'a changed link address',
+         %(editor.dom.setAttrib(body.querySelector("a"), "href", "v?a=1&b=2");),
+         '<p>a <a href="v?a=1&amp;b=2" [w]>link</a> c</p>'],
+        ['<p>a <b [w] class="k">bold</b> c</p>', 'a removed class',
+         %(editor.dom.setAttrib(body.querySelector("strong, b"), "class", null);),
+         '<p>a <b [w]>bold</b> c</p>'],
+        ['<p>a <B [w] CLASS=k>bold</B> c</p>', 'a new title',
+         %(editor.dom.setAttrib(body.querySelector("strong, b"), "title", "t");),
+         '<p>a <B [w] CLASS=k title="t">bold</B> c</p>'],
+        ['<p>a <img [w] src="x.png" /> c</p>', 'a new attribute before the slash',
+         %(editor.dom.setAttrib(body.querySelector("img"), "alt", "pic");),
+         '<p>a <img [w] src="x.png" alt="pic" /> c</p>'],
+        ['<p [w]>text</p><p>d</p>', 'a changed block format',
+         %(editor.selection.select(body.querySelector("p"), true); editor.execCommand("FormatBlock", false, "h2");),
+         '<h2 [w]>text</h2><p>d</p>'],
+        ['<p [w]>text</p><p>d</p>', 'an alignment',
+         %(editor.selection.select(body.querySelector("p"), true); editor.execCommand("JustifyCenter");),
+         '<p [w] style="text-align: center;">text</p><p>d</p>'],
+        ['<p>a @@b<em></em> c</p>', 'a class on an empty element',
+         %(editor.dom.setAttrib(body.querySelector("em"), "class", "z");),
+         '<p>a @@b<em class="z"></em> c</p>']
+      ].each do |content, name, change, changed|
+        it "gives back the tag of #{content} with #{name}, also at a second save" do
+          first = page.evaluate_script(<<~JS, content)
+            (function(markup){
+              var editor = tinymce.get('element'), body = editor.getBody();
+              editor.setContent(markup);
+              #{change}
+              return editor.getContent();
+            })(arguments[0])
+          JS
+
+          expect(first.delete("\n")).to eq(changed)
+          expect(through_the_text_editor(first, id: 'element')).to eq(first)
+        end
+      end
+
       # The schema of the editor does not hold each element. The tag of such an element stays a
       # protected part, and so does the end tag that the editor would drop.
       ['<p>a <x [w] y>t</x> c</p>', '<p>a @@b<x <!-- n [w] > c</x> e</p>'].each do |content|

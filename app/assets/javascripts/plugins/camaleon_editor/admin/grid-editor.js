@@ -2631,11 +2631,11 @@ jQuery(function(){
             // editor.
             var kept_tags = Object.create(null), tag_ids = Object.create(null), tag_count = 0, tags_read = null;
             var tag_prefix = Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "t";
-            var tag_id = function(text, name, closed){
-                var key = (closed ? "1" : "0") + text;
+            var tag_id = function(text, name, closed, tag_at){
+                var key = (closed ? "1" : "0") + tag_at + " " + text;
                 if(tag_ids[key] === undefined){
                     tag_ids[key] = tag_prefix + tag_count++;
-                    kept_tags[tag_ids[key]] = {text: text, name: name, closed: closed};
+                    kept_tags[tag_ids[key]] = {text: text, name: name, closed: closed, tag_at: tag_at, read: null};
                 }
                 return tag_ids[key];
             };
@@ -2646,6 +2646,71 @@ jQuery(function(){
                 var tag = only && !only.children.length && !/\S/.test(only.textContent) && kept_tags[only.getAttribute("data-mce-kept-tag")];
                 if(tag) e.content = tag.text + "</" + tag.name + ">";
             });
+            // The editor can change the element of a kept tag: an attribute, for example the address of a
+            // link, or the name, for example at a change of the block format. The check before a write
+            // gives the name and the attributes that a read gives for the element as it was written:
+            // read_of gives them, and kept_tags keeps them. A read compares them with the element of the
+            // editor, and writes each difference into the tag as it was written. The matches and the
+            // other attributes of the tag stay as they were written. An attribute of the editor is not
+            // compared.
+            var read_of = function(node){
+                var read = {name: node.name, attributes: Object.create(null)};
+                tinymce.each(node.attributes || [], function(attribute){
+                    if(!/^data-mce-/.test(attribute.name)) read.attributes[attribute.name] = attribute.value === undefined ? "" : String(attribute.value);
+                });
+                return read;
+            };
+            // The attributes of a start tag as a browser reads them: the place after the name of the tag,
+            // and the name, the start, the end and the place of the value of each attribute.
+            var tag_attributes = function(text){
+                var at = /^<[^\t\n\f\r \/>]*/.exec(text)[0].length, read = {name_end: at, spans: []};
+                while(at < text.length){
+                    at += /^[\t\n\f\r \/]*/.exec(text.slice(at))[0].length;
+                    if(at >= text.length || text.charAt(at) === ">") break;
+                    var span = {start: at, value: null};
+                    at += /^=?[^\t\n\f\r \/>=]*/.exec(text.slice(at))[0].length;
+                    span.name = text.slice(span.start, at).toLowerCase();
+                    var equals = /^[\t\n\f\r ]*=[\t\n\f\r ]*/.exec(text.slice(at));
+                    if(equals){
+                        at += equals[0].length;
+                        var quote = text.charAt(at), close = quote === "\"" || quote === "'" ? text.indexOf(quote, at + 1) : -1;
+                        var value_end = close !== -1 ? close + 1 : at + /^[^\t\n\f\r >]*/.exec(text.slice(at))[0].length;
+                        span.value = [at, value_end];
+                        at = value_end;
+                    }
+                    span.end = at;
+                    read.spans.push(span);
+                }
+                return read;
+            };
+            // The text of a kept tag with the changes of the editor, or null when the editor changed
+            // nothing. now gives the name and the attributes of the element at this read. A changed
+            // value takes the place of the value of the first attribute of that name in the tag. A new
+            // attribute goes after the last attribute of the tag.
+            var changed_tag = function(tag, now){
+                var written = tag.text.slice(tag.tag_at), read = tag_attributes(written), was = tag.read, edits = [], added = "", names = Object.create(null), name;
+                var encode = tinymce.html.Entities.getEncodeFunc(editor.settings.entity_encoding || "named", editor.settings.entities);
+                for(name in was.attributes) names[name] = true;
+                for(name in now.attributes) names[name] = true;
+                for(name in names){
+                    var value = now.attributes[name], span = null;
+                    if(value === was.attributes[name]) continue;
+                    for(var s = 0; s < read.spans.length && !span; s++) if(read.spans[s].name === name) span = read.spans[s];
+                    var text = value === undefined ? "" : "\"" + encode(value, true) + "\"";
+                    if(value === undefined){
+                        if(span) edits.push([span.start - /[\t\n\f\r ]*$/.exec(written.slice(0, span.start))[0].length, span.end, ""]);
+                    } else if(!span) added += " " + name + "=" + text;
+                    else if(span.value) edits.push([span.value[0], span.value[1], text]);
+                    else edits.push([span.end, span.end, "=" + text]);
+                }
+                var last = read.spans.length ? read.spans[read.spans.length - 1].end : read.name_end;
+                if(added) edits.push([last, last, added]);
+                if(now.name !== was.name) edits.push([1, read.name_end, now.name]);
+                if(!edits.length) return null;
+                edits.sort(function(a, b){ return b[0] - a[0] || b[1] - a[1]; });
+                tinymce.each(edits, function(edit){ written = written.slice(0, edit[0]) + edit[2] + written.slice(edit[1]); });
+                return tag.text.slice(0, tag.tag_at) + written;
+            };
             editor.on("PreInit", function(){
                 editor.serializer.addAttributeFilter("data-mce-kept-tag", function(nodes){
                     for(var n = 0; n < nodes.length; n++){
@@ -2656,12 +2721,14 @@ jQuery(function(){
                         if(tags_read){
                             tags_read[value] = (tags_read[value] || 0) + 1;
                             if(node.prev && typeof node.prev.value === "string") tags_read["prev " + value] = (tags_read["prev " + value] || "") + node.prev.value;
+                            if(!tags_read["tag " + value]) tags_read["tag " + value] = read_of(node);
                         }
                         if(tag === undefined || tags_read) continue;
                         var start = new tinymce.html.Node("#text", 3), end = new tinymce.html.Node("#text", 3);
                         start.raw = end.raw = true;
-                        start.value = tag.text;
-                        end.value = "</" + tag.name + ">";
+                        var now = read_of(node);
+                        start.value = (tag.read && changed_tag(tag, now)) || tag.text;
+                        end.value = "</" + (tag.read && tag.read.name !== now.name ? now.name : tag.name) + ">";
                         node.parent.insert(start, node, true);
                         if(!editor.schema.getShortEndedElements()[node.name] && (tag.closed || node.next)) node.parent.insert(end, node, false);
                         node.unwrap();
@@ -3787,7 +3854,7 @@ jQuery(function(){
                         return;
                     }
                     var head = tag.at === undefined ? "" : part_written(copy.slice(part.start, tag.at)) + holder.slice(0, holder.length - tag.lead.length);
-                    tag.id = tag_id(head + tag.lead + part_written(copy.slice(tag.from, part.end)), tag.name, !!part.end_tag);
+                    tag.id = tag_id(head + tag.lead + part_written(copy.slice(tag.from, part.end)), tag.name, !!part.end_tag, head.length);
                     tag.placed = "<" + tag.name + " data-mce-kept-tag=\"" + tag.id + "\"" + tag.attributes + ">" + (tag.short ? "" : "<!--mce:protected -->");
                 };
                 tinymce.each(kept, place_element);
@@ -3820,6 +3887,7 @@ jQuery(function(){
                     var markup = {start: start, end: extent.end, text: extent.text, at: tag.at, from: from, lead: ""}, named = /^<([A-Za-z][^\t\n\f\r \/>]*)/.exec(extent.text);
                     return {start: start, end: extent.end, rest: "", open: false, tag_name: named ? named[1].toLowerCase() : "", element: element_for(markup), comments: [[start, extent.end]]};
                 };
+                var last_checked = [], last_read = null;
                 for(var checks = 0, changed = true; changed && checks < 5 && (given_tags.length || kept.some(function(part){ return part.element; })); checks++){
                     var with_elements = "", elements_to = 0, in_editor = Object.create(null), checked = kept.concat(end_tag_parts()).sort(by_start);
                     tinymce.each(checked, function(part, number){
@@ -3838,6 +3906,8 @@ jQuery(function(){
                     } finally {
                         tags_read = null;
                     }
+                    last_checked = checked;
+                    last_read = in_editor;
                     changed = false;
                     tinymce.each(checked, function(part, number){
                         if(!part.element || in_editor[number] === 1) return;
@@ -3860,6 +3930,10 @@ jQuery(function(){
                         changed = true;
                     }
                 }
+                // The last check gives the name and the attributes of each element as a read gives them.
+                tinymce.each(last_checked, function(part, number){
+                    if(part.element && last_read["tag " + number]) kept_tags[part.element.id].read = last_read["tag " + number];
+                });
                 kept = kept.concat(end_tag_parts()).sort(by_start);
                 tinymce.each(kept, function(part){
                     if(part.element){
