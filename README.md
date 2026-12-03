@@ -131,13 +131,14 @@ page that loads the grid editor, a match also comes back in these places:
 - In a start tag with such a `<!--`, when the match holds the `<` of that tag. The editor reads no
   tag there, so the whole tag comes back as it was written. Such a start tag that nothing ends gets
   a `>` when a match in it is outside each quoted attribute value. It gets none when another tag
-  can start in it.
+  can start in it, or when a browser reads it in a comment. An open quoted attribute value of that
+  tag gets its quote before the `>`.
 - Before the `>` that ends markup with such a `<!--`. That `>` can be in the match, also in a
   `-->`, or in the text `<!--mce:protected …-->`. A `>` in a quoted attribute value does not end
-  an end tag, also before the match or before the `<!--`. Such markup that nothing ends comes back
-  with a `>`, unless a browser reads it in a comment. Such a tag with an open quoted attribute
-  value comes back with that quote and a `>`. A processing instruction that the editor reads stays
-  as the next item says.
+  an end tag, also before the match or before the `<!--`. Such markup other than a start tag comes
+  back with a `>` when nothing ends it, unless a browser reads it in a comment. Such an end tag
+  with an open quoted attribute value comes back with that quote and a `>`. A processing
+  instruction that the editor reads stays as the next item says.
 - In a processing instruction, as it was written, with the whole processing instruction. The editor
   reads a processing instruction from `<?` and a name to the next `?>` or `/>`.
 - In a CDATA section, as it was written, with the whole section. The editor reads a CDATA section
