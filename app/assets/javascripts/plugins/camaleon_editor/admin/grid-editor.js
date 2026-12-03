@@ -2839,7 +2839,8 @@ jQuery(function(){
                 //
                 // holds gives the part of each marker, the two characters after it and the start that
                 // the second read shows, or null. For a start, it also gives the length of the text
-                // with the probes before the part. states gives HTML or FOREIGN for a start where a
+                // with the probes before the part. in_section says whether the last "<![CDATA[" before
+                // the probe has no "]]>" after it. states gives HTML or FOREIGN for a start where a
                 // browser reads markup.
                 //
                 // A browser drops text in content with a frameset, and in a template after a col element.
@@ -2854,16 +2855,20 @@ jQuery(function(){
                 var RAW_TEXT = /^(?:script|style|textarea|title|xmp|iframe|noembed|noframes|plaintext)$/i, HTML = "html", FOREIGN = "foreign";
                 var holds = Object.create(null), probes = [], probed = "", probed_to = 0, states = Object.create(null);
                 // Adds a piece to the text with the probes. last_start and last_comment give the last
-                // "<!", "<?" or "</" and the last "<!--" of that text. The search reads only the piece
-                // and the three characters before it.
-                var seen = "", last_start = -1, last_comment = -1;
+                // "<!", "<?" or "</" and the last "<!--" of that text. last_section and last_section_end
+                // give its last "<![CDATA[" and its last "]]>". The search reads only the piece and the
+                // eight characters before it.
+                var seen = "", last_start = -1, last_comment = -1, last_section = -1, last_section_end = -1;
                 var add = function(piece){
                     var text = seen + piece, base = probed.length - seen.length;
                     var start = Math.max(text.lastIndexOf("<!"), text.lastIndexOf("<?"), text.lastIndexOf("</")), comment = text.lastIndexOf("<!--");
+                    var section = text.lastIndexOf("<![CDATA["), section_end = text.lastIndexOf("]]>");
                     if(start !== -1) last_start = base + start;
                     if(comment !== -1) last_comment = base + comment;
+                    if(section !== -1) last_section = base + section;
+                    if(section_end !== -1) last_section_end = base + section_end;
                     probed += piece;
-                    seen = text.slice(-3);
+                    seen = text.slice(-8);
                 };
                 copy.replace(markers.found, function(marker, letters, at){
                     var part = as_code_written(marker), tail = part.slice(part.lastIndexOf(">") + 1), start = tail.search(/<[!?\/a-z]/i);
@@ -2875,7 +2880,9 @@ jQuery(function(){
                     held.before = probed.length;
                     held.start = last_start;
                     held.comment = last_comment;
-                    add(part.slice(0, part.length - held.shown.length) + MARK + sentinels.marker_for(probes, at) + held.shown);
+                    add(part.slice(0, part.length - held.shown.length));
+                    held.in_section = last_section > last_section_end;
+                    add(MARK + sentinels.marker_for(probes, at) + held.shown);
                     probed_to = at + marker.length;
                     return marker;
                 });
@@ -2913,8 +2920,8 @@ jQuery(function(){
                     if(end || (open_from !== -1 && copy.slice(open_from, at).indexOf(">") !== -1)) open_from = -1;
                     if(shown === null) return end + marker;
                     if(!end && can_be_open_before(held) && open_markup(written_before(at), probe)) return marker;
-                    var state = states[at], place = held.before + part.length - shown.length, show;
-                    var in_section = state === FOREIGN && (/^<!\[/.test(shown + next) || probed.lastIndexOf("<![CDATA[", place) > probed.lastIndexOf("]]>", place));
+                    var state = states[at], show;
+                    var in_section = state === FOREIGN && (/^<!\[/.test(shown + next) || held.in_section);
                     if(text_probes && !in_section) show = !!state && !/^<!--/.test(shown + next) && shown + next !== "</";
                     else {
                         var text = written_before(at) + part + next, open = open_markup(text, probe);

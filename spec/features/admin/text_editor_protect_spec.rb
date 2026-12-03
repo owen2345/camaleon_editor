@@ -705,12 +705,13 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
 
     # Content in one svg element has no safe place for a read of DOMParser. With one read of the
-    # whole content for each match, this write takes many seconds too.
+    # whole content for each match, this write takes many seconds too. So does a write that
+    # searches the whole content for a CDATA section before each match.
     it 'writes a long svg element with many matches that hold the start of markup in a short time' do
       set_up_text_editors(%w[starts], <<~JS)
         cama_get_tinymce_settings({selector: selector, protect: [/\\{\\{[\\s\\S]*?\\}\\}/g]})
       JS
-      content = "<svg>#{'<g><text>a {{ "</" }} b</text></g>' * 4000}</svg>"
+      content = "<svg>#{'<g><text>a {{ "</" }} b</text></g>' * 24_000}</svg>"
 
       milliseconds = page.evaluate_script(<<~JS, content)
         (function(markup){
