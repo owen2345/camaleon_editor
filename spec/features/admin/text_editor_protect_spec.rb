@@ -842,6 +842,33 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       end
     end
 
+    # A browser reads the content after the start tag of an element with raw text as text, up to the
+    # end tag of that element. Without that end tag, the tag takes the rest of the content, and the
+    # content gets the end tag. The editor then adds its closing tags after it.
+    %w[textarea script style title iframe xmp noembed noframes].each do |name|
+      it "gives back the start tag of a #{name} element with no end tag with the content after it" do
+        set_up_text_editors(%w[ends], <<~JS)
+          cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<[!?\\/]?/g, /\\[\\w+\\]/g]})
+        JS
+        content = "<p>a @@b<#{name} <!-- n [w] > c</p><p>d</p>"
+        first = through_the_text_editor(content, id: 'ends')
+
+        expect(first.delete("\n")).to eq("#{content}</#{name}></p>")
+        expect(through_the_text_editor(first, id: 'ends')).to eq(first)
+      end
+    end
+
+    # Such a start tag that nothing ends gets a ">" before the end tag of its element.
+    it 'gives back the start tag of a text area that nothing ends with a ">" and the end tag' do
+      set_up_text_editors(%w[ends], <<~JS)
+        cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<[!?\\/]?/g, /\\[\\w+\\]/g]})
+      JS
+      first = through_the_text_editor('<ul><li>x</li><li>@@b<textarea <!-- n [w] c', id: 'ends')
+
+      expect(first.delete("\n")).to eq('<ul><li>x</li><li>@@b<textarea <!-- n [w] c></textarea></li></ul>')
+      expect(through_the_text_editor(first, id: 'ends')).to eq(first)
+    end
+
     # The text of a protect comment in the content can end a comment before the end tag. That text
     # has the last ">" before the end tag.
     it 'gives back a "<!--" in an end tag after the text of a protect comment as it was written' do

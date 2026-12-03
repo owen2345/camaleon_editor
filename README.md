@@ -133,6 +133,11 @@ page that loads the grid editor, a match also comes back in these places:
   a `>` when a match in it is outside each quoted attribute value. It gets none when another tag
   can start in it, or when a browser reads it in a comment. An open quoted attribute value of that
   tag gets its quote before the `>`.
+- In such a start tag of an element with raw text, for example a script or a text area. A browser
+  reads the content after that tag as text, up to the end tag of the element. Thus the tag comes
+  back with that text and that end tag, as they were written. Without that end tag, the text goes
+  on to the end of the content, and the content gets the end tag there. The start tag of a
+  `plaintext` element is not kept: that element has no end tag.
 - Before the `>` that ends markup with such a `<!--`. That `>` can be in the match, also in a
   `-->`, or in the text `<!--mce:protected …-->`. A `>` in a quoted attribute value does not end
   an end tag, also before the match or before the `<!--`. Such markup other than a start tag comes

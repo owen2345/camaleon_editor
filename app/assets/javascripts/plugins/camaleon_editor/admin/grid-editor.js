@@ -2475,6 +2475,9 @@ jQuery(function(){
             var INSTRUCTION_OF_EDITOR = /^<\?[^\s\/<>]+[\s\S]*?[?\/]>/;
             // A CDATA section at the start of a text, as the parser of the editor reads it.
             var CDATA_OF_EDITOR = /^<!\[CDATA\[[\s\S]*?\]\]>/;
+            // The start tag of an element with raw text, at the start of a text. A browser reads the content
+            // after that tag as text, up to the end tag of the element. A plaintext element has no end tag.
+            var RAW_TEXT_TAG = /^<(script|style|textarea|title|xmp|iframe|noembed|noframes)[\t\n\f\r \/]/i;
             // The comment that a browser leaves open at the end of the text, or null. DOMParser reads
             // the text with only the marker after it. Thus a comment with no "<!--" is a comment here
             // too, and a processing instruction is none: a browser drops one that nothing ends.
@@ -3210,6 +3213,12 @@ jQuery(function(){
                     // the next save, and can drop it with its matches. unread_tag tests that, with a ">"
                     // in the place of each match.
                     //
+                    // A browser reads the content after the start tag of an element with raw text as text
+                    // of that element, up to its end tag. Thus the part of such a tag goes on to that end
+                    // tag. Without that end tag, the part goes on to the end of the content, and it gets
+                    // the end tag there. The content of the page after it then stays out of that element.
+                    // A tag that nothing ends gets its ">" before that end tag, when unread_tag allows it.
+                    //
                     // A protected part can lie in that markup, for example a doctype of the editor. That
                     // part can hold the ">" that ends the markup. Otherwise the search for that ">" goes
                     // on after the part. The part of the markup takes the place of each such part.
@@ -3221,6 +3230,7 @@ jQuery(function(){
                         start_tag = in_tail !== -1 && copy_place(place, tail_from + in_tail) === -1 && markup_read_after(text_there.slice(0, tail_from + in_tail), probe);
                         if(start_tag) tag_at = copy_place(place, tail_from + in_tail, true);
                     }
+                    var raw_text = start_tag ? RAW_TEXT_TAG.exec(text_there.slice(tail_from + in_tail)) : null;
                     var tag = tag_at !== -1 && !kept.some(function(part){ return part.start < tag_at && part.end > tag_at; });
                     var unread_tag = function(){
                         var holder = markers.at_start(copy.slice(tag_at)), held = as_code_written(holder), head = held.slice(held.lastIndexOf(">") + 1);
@@ -3276,12 +3286,19 @@ jQuery(function(){
                         }
                         // A quoted attribute value can be open at the end of a tag that nothing ends. The
                         // part then gives that tag the quote before the ">".
-                        var last_rest = "";
+                        var last_rest = "", raw_rest = null;
                         if(!empty && stop === -1){
                             tinymce.each([">", "\">", "'>"], function(rest){
                                 if(!last_rest && ends_tag(copy.length, rest)) last_rest = rest;
                             });
-                            if(!last_rest) continue;
+                            if(!last_rest && raw_text){
+                                var end_tag = "</" + raw_text[1] + ">";
+                                tinymce.each(["", ">", "\">", "'>"], function(rest){
+                                    if(raw_rest === null && ends_tag(copy.length, rest + end_tag)) raw_rest = rest;
+                                });
+                                if(raw_rest !== null) last_rest = raw_rest + end_tag;
+                            }
+                            if(!last_rest || (raw_rest && !unread_tag())) continue;
                         }
                         if(end_text === PART || end_text === FILLER){
                             var later_start = after_place + stop, later_part = null;
@@ -3294,7 +3311,7 @@ jQuery(function(){
                             continue;
                         }
                         if(!empty) end_of_markup = stop === -1 ? copy.length : after_place + stop + end_text.length;
-                        if(!empty && stop === -1 && !(start_tag && !unread_tag()) && !in_browser_comment(part_start)) part_rest = last_rest;
+                        if(!empty && stop === -1 && !(start_tag && raw_rest === null && !unread_tag()) && !in_browser_comment(part_start)) part_rest = last_rest;
                         part_end = match_end(end_of_markup);
                     } else if(!(empty && open_there && open_there.comment && open_there.text === "") || in_match_text(place)) continue;
                     if(tag){
