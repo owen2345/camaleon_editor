@@ -1205,8 +1205,8 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       end
     end
 
-    # The copy hides the start of markup that a match holds, and DOMParser then reads a "<!--" of
-    # that markup as the start of a comment. A second read of the copy shows that start.
+    # The copy hides the start of markup that a match holds. DOMParser then reads a "<!--" of that
+    # markup as the start of a comment. A second read of the copy shows that start.
     it 'gives back a comment with a match after markup with a "<!--" whose start a match holds' do
       set_up_text_editors(%w[ends], <<~JS)
         cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<[!?\\/]/g, /<%[\\s\\S]*?%>/g]})

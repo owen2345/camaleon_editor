@@ -2342,7 +2342,7 @@ jQuery(function(){
             // it. Content with no safe place gives a long text, so the test reads each part of the
             // text one time only. tail gives the text after the last ">". unread gives the text
             // before that ">" that the test did not read. END_IN_QUOTES can match only from a start
-            // in the text that it did not read: after an earlier start, a ">" outside a quoted
+            // in the text that it did not read. After an earlier start, a ">" outside a quoted
             // value came first.
             var read_text = function(windows, as_read_by, marker){
                 var text = "", next = WINDOW, tail = "", unread = "", quoted = false;
@@ -2812,12 +2812,14 @@ jQuery(function(){
                 // DOMParser reads the copy with each hidden comment as a comment of its marker.
                 //
                 // A match can hold the start of markup that a browser leaves open at the end of the
-                // match: a comment with no "<!--", or a processing instruction. The marker hides that
-                // start. DOMParser then reads the copy after it as content, and a "<!--" of that markup
-                // as the start of a comment. For this reason, a second read takes a copy with that
-                // start after the marker. Its comments count first: the first read can find a comment
-                // in that markup with the text of a later comment. A match can also hold only the "<"
-                // or the "</" of that start, so the test reads the two characters after the match too.
+                // match. That markup is a comment with no "<!--", or a processing instruction. The
+                // marker hides that start. DOMParser then reads the copy after it as content, and a
+                // "<!--" of that markup as the start of a comment.
+                //
+                // For this reason, a second read takes a copy with that start after the marker. Its
+                // comments count first: the first read can find a comment in that markup with the
+                // text of a later comment. A match can also hold only the "<" or the "</" of that
+                // start, so the test reads the two characters after the match too.
                 //
                 // A later match can hold the ">" that ends that markup, with no ">" of the copy before
                 // it. That copy then has a ">" before the marker of that match. open_from gives the
