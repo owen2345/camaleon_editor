@@ -2070,6 +2070,14 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(elements_and_content(content, 'em')).to eq([1, content])
     end
 
+    # The editor drops a tag of an element that its schema does not hold. The "<" or the "</" of a
+    # match before such a tag stays in the match, and the tag comes back as it was written.
+    ['<p>a @@b<my-tag y>t c</p>', '<p>a @@b</my-tag> c</p>'].each do |content|
+      it "gives back the match before the tag that the editor drops of #{content} as it was written" do
+        expect(elements_and_content(content, 'p')).to eq([1, content])
+      end
+    end
+
     # The parser of the editor does not read a tag whose "<" a match holds, or that holds a match.
     # It then read a tag in the attributes of that tag, where a browser reads none. A text area
     # there took the rest of the content as its text. Thus the start of a tag at the end of a match

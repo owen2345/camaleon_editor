@@ -1844,11 +1844,21 @@ jQuery(function(){
                 var part = markers.as_written(marker, parts), lead = /^[\/?]?>/.exec(part), rest = lead ? part.slice(lead[0].length) : part;
                 var tail = /<[\/?]?(?:[A-Za-z][A-Za-z0-9\-_:.]*)?$/.exec(rest), close = tail ? null : /\?>?$/.exec(rest);
                 if(close && close[0] === "?" && copy.charAt(at + marker.length) !== ">") close = null;
-                var place = {marker: marker, part: part, lead: lead ? lead[0] : "", tail: tail ? tail[0] : "", close: close ? close[0] : ""};
+                var place = {marker: marker, at: at, part: part, lead: lead ? lead[0] : "", tail: tail ? tail[0] : "", close: close ? close[0] : ""};
                 if(lead || tail || close) places.push(place);
                 // The match can start in a tag only when a "<" comes after the last ">" before it.
                 if(!lead && part.indexOf(">") !== -1 && copy.lastIndexOf("<", at) > copy.lastIndexOf(">", at)) inner.push(place);
                 return marker;
+            });
+            if(!places.length && !inner.length) return copy;
+            // The editor drops a tag of an element that its schema does not hold, and the "<" of the match
+            // goes with that tag. Thus the start of a tag counts only for an element of that schema. The
+            // name of the element is the name in the match and the name characters after the match.
+            places = tinymce.grep(places, function(place){
+                var named = /^<\/?([A-Za-z][A-Za-z0-9\-_:.]*)?$/.exec(place.tail);
+                var name = named ? (named[1] || "") + /^[A-Za-z0-9\-_:.]*/.exec(copy.substr(place.at + place.marker.length, 64))[0] : "";
+                if(/^[A-Za-z]/.test(name) && !editor.schema.getElementRule(name.toLowerCase())) place.tail = "";
+                return place.lead || place.tail || place.close;
             });
             if(!places.length && !inner.length) return copy;
             // The parser of the editor reads no tag whose "<" a match holds. Thus it can read a tag in the

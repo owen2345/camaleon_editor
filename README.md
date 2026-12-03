@@ -157,10 +157,11 @@ page that loads the grid editor, a match also comes back in these places:
   `<!DOCTYPE` in capital letters to the next `>`, and drops it. A browser ends that doctype at
   the first `>` of the content, also in a match. A doctype that nothing ends comes back with a
   `>`, unless a browser reads it in a comment.
-- At the start or the end of a tag. A match can start with the end of a tag, `>` or `/>`. It can
-  also end with the start of a tag, `<` or `</`. Those characters stay in the content, and the tag
-  stays a tag. The rest of the match comes back as it was written. The start of a tag counts only
-  where a browser reads text: it starts no tag in another tag or in a comment.
+- At the start or the end of a tag. A match can start with the end of a tag (`>` or `/>`), or end
+  with the start of a tag (`<` or `</`). Those characters stay in the content, and the tag stays a
+  tag. The rest of the match comes back as it was written. The start of a tag counts only
+  where a browser reads text: it starts no tag in another tag or in a comment. It also counts only
+  for an element that the editor keeps, because the editor drops the tag of another element.
 - In a tag that the match holds a part of. A match can end with the `<` and the first characters of
   the tag name. It can also start in a tag and hold its `>`. The part of the match in the tag
   stays in the content, and the tag stays a tag.
