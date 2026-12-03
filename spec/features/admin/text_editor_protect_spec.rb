@@ -1273,7 +1273,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
     # In a template after a col element, a browser drops text, and it still reads markup there.
     # The second read shows the start of markup that a match holds there too.
-    it 'gives back a comment with a match after such markup in a template with a col element' do
+    it 'gives back a comment with a match after markup whose start a match holds, in a template with a col element' do
       set_up_text_editors(%w[ends], <<~JS)
         cama_get_tinymce_settings({selector: selector, protect: [/@@\\w+<[!?\\/]/g, /<%[\\s\\S]*?%>/g]})
       JS
