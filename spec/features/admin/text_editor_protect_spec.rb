@@ -604,7 +604,10 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       # the protect setting in it as text. Thus a CDATA section with a match is one protected part.
       '<p>a <![CDATA[ <% y %> ]]> b</p><p>c</p>',
       '<p>a</p><![CDATA[ <% x > y %> ]]><p>c</p>',
-      '<p>a <![CDATA[ k <![CDATA[ <% y %> <!-- z ]]> b</p><p>c</p>'
+      '<p>a <![CDATA[ k <![CDATA[ <% y %> <!-- z ]]> b</p><p>c</p>',
+      # The editor starts no comment at a "<!--" before the match in that section.
+      '<p>a <![CDATA[ <!-- n <% y %> ]]> b</p><p>c</p>',
+      '<p>a <![CDATA[ <!-- <% y %> --> ]]> b</p><p>c</p>'
     ].each do |content|
       it "gives back #{content} as it was written" do
         expect(through_the_text_editor(content).delete("\n")).to eq(content)

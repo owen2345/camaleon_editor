@@ -2473,6 +2473,8 @@ jQuery(function(){
             var COMMENT_START_AFTER_QUOTE = /<\/[a-z][^>]*=[\t\n\f\r ]*["'][\s\S]*<!--/i;
             // A processing instruction at the start of a text, as the parser of the editor reads it.
             var INSTRUCTION_OF_EDITOR = /^<\?[^\s\/<>]+[\s\S]*?[?\/]>/;
+            // A CDATA section at the start of a text, as the parser of the editor reads it.
+            var CDATA_OF_EDITOR = /^<!\[CDATA\[[\s\S]*?\]\]>/;
             // The comment that a browser leaves open at the end of the text, or null. DOMParser reads
             // the text with only the marker after it. Thus a comment with no "<!--" is a comment here
             // too, and a processing instruction is none: a browser drops one that nothing ends.
@@ -3051,6 +3053,10 @@ jQuery(function(){
                 // "/>", and it starts no comment there. Such markup stays as it is: tag_ends_given_back
                 // read that processing instruction, and left its end beside a marker.
                 //
+                // The editor reads a CDATA section from "<![CDATA[" to the next "]]>", and it starts no
+                // comment there. Such markup stays as it is too: matches_protected_once keeps that
+                // section as one part.
+                //
                 // The search reads a copy where a filler hides each protected part: its first
                 // character shows the start of a part. It goes from the last "<!--" to the first,
                 // because a "<!--" that becomes a part counts for the one before it.
@@ -3117,7 +3123,7 @@ jQuery(function(){
                         if(in_match_text(part_start)) continue;
                         // A match that holds the start of the markup is in the part from its own start.
                         if(rest_starts[part_start] !== undefined) part_start = rest_starts[part_start];
-                        if(INSTRUCTION_OF_EDITOR.test(hidden_parts.slice(part_start))) continue;
+                        if(INSTRUCTION_OF_EDITOR.test(hidden_parts.slice(part_start)) || CDATA_OF_EDITOR.test(hidden_parts.slice(part_start))) continue;
                         // The ">" of an empty comment ends the markup.
                         empty = empty && ends_tag(after_place, "");
                         // A hidden comment that is a comment ends the markup too, as its "-->" does in
