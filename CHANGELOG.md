@@ -2,9 +2,65 @@
 
 ## Unreleased
 
+### Fix: a comment with a match comes back as it was written
+
+On a page that gives a text editor the `protect` setting, a comment with a match no longer loses the match at a save. A `-->` no longer shows as text after it. A comment that starts in a match comes back with its end, when the content after the match ends it before the next `<`. A comment that starts in the content and holds a match gets an end when nothing closes it: `-->`, or `--!>` after a `--!`. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
+### Fix: a comment that ends in a match comes back as it was written
+
+A browser ends a comment at a `-->` in a match of the `protect` setting, and it ends `<!-->` and `<!--->` at once. Such a comment no longer loses the match at a save. The comment and the whole match come back as they were written. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
+### Fix: a processing instruction with a match comes back as it was written
+
+With the `protect` setting, a match in a processing instruction no longer comes back as an escaped `<!--mce:protected` comment. An example is `<?x <% y %> ?>`. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
+### Fix: a CDATA section with a match comes back as it was written
+
+With the `protect` setting, a match in a CDATA section no longer comes back as `mce:protected` text. An example is `<![CDATA[ <% y %> ]]>`. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
+### Fix: a match at the start or the end of a processing instruction no longer breaks it
+
+A match of a `protect` pattern can hold the `<?` or the `?>` of a processing instruction, or a part of them. The editor showed such a processing instruction as text, or read it up to a later `/>`. Now those characters stay in the content. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
+### Fix: a match at the start or the end of a tag no longer breaks the tag
+
+A match of a `protect` pattern can start with the end of a tag, `>` or `/>`. It can also end with the start of a tag, `<` or `</`. The editor showed the rest of such a tag as text. Now the tag stays a tag. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
+### Fix: a match that holds a part of a tag no longer breaks the tag
+
+A match of a `protect` pattern can end with the first characters of a tag name, or start in a tag and hold its `>`. The editor showed such a tag as text, or lost the content. Now the part of the match in the tag stays in the content. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
+### Fix: a tag with a match comes back as it was written
+
+With the `protect` setting, a match in a tag outside a quoted attribute value no longer breaks the tag or loses the match. An example is `<div <%= attrs %>>`. The editor shows the element of such a tag, and keeps a change of its attributes. Markup that nothing ends also keeps its matches. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
+### Fix: a match in an attribute value comes back as it was written
+
+With the `protect` setting, a match in a quoted attribute value no longer comes back encoded. Thus `href="<%= url %>"` stays code. Before, it came back as `href="&lt;%= url %&gt;"`, and a `>` in a match got one more `amp;` at each save. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
+### Fix: a processing instruction keeps its text
+
+TinyMCE encoded the text of a processing instruction one more time at each save: `<?x a < b ?>` became `<?x a &amp;lt; b ?>`. Now that text comes back as it was written, in each text editor. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
+### Fix: a read with `no_events` gives the same content
+
+A read such as `getContent({no_events: true})` gave a match in an attribute value, the text of a processing instruction and a match in media content encoded. Now it gives the same content as each other read. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
+### Fix: a second save changes no content with a protected part
+
+The editor repairs content that is not well formed. A read now gives the content that the next write and read give back, so a second save changes nothing. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
+### Fix: the protect setting writes each match one time
+
+An undo no longer breaks a match. With more than one `protect` pattern, a pattern no longer matches in a match of an earlier pattern. A later pattern reads such a match as one character, so its match can hold it. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
+### Fix: a text editor keeps a processing instruction at the root of its content
+
+An undo no longer loses a processing instruction at the root of the content, for example `<?x d?>` between two paragraphs. A second save no longer adds an empty paragraph after it. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
 ### Fix: a text editor gives back each part that the protect setting keeps
 
-A part in raw text or in an attribute value no longer comes back as an escaped `<!--mce:protected` comment. Raw text is the text of a script, a text area or a similar element. There the part comes back as it was written. An attribute value gets the part with the encoding of an attribute value. [#30](https://github.com/owen2345/camaleon_editor/pull/30).
+A part in raw text or in an attribute value no longer comes back as an escaped `<!--mce:protected` comment. Raw text is the text of a script, a text area or a similar element. There the part comes back as it was written. An attribute value gets the part too. [#30](https://github.com/owen2345/camaleon_editor/pull/30).
 
 ### Fix: the page break separator stays text outside a page break
 

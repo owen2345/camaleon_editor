@@ -1392,6 +1392,47 @@ jQuery(function(){
             editor.on("PreInit", function(){ editor.schema.getSpecialElements().script = script_end; });
         }
 
+        // Some hooks change the copy of the document that the editor makes for a read, and the content
+        // that the read gives. PreProcess and PostProcess give them, but a read with no_events has no
+        // such event. For this reason, read_step keeps the two steps of a hook for its editor, and
+        // adds them to those events. steps_at_each_read makes the serializer of the editor run the
+        // steps at a read with no_events: it gives them a copy of the document, as the editor makes it
+        // for PreProcess, and then the content of the read.
+        // A read in the tree format gives nodes, and a read with plain_read is a read of a hook
+        // itself. Both get no step.
+        var read_steps = new WeakMap();
+        var read_step = function(editor, before, after){
+            var steps = read_steps.get(editor) || {before: [], after: []};
+            read_steps.set(editor, steps);
+            if(before){
+                steps.before.push(before);
+                editor.on("PreProcess", function(e){ before(e.node); });
+            }
+            if(after){
+                steps.after.push(after);
+                editor.on("PostProcess", function(e){ if(typeof e.content === "string") e.content = after(e.content); });
+            }
+        };
+        var steps_at_each_read = function(editor){
+            editor.on("PreInit", function(){
+                var serialize = editor.serializer.serialize;
+                editor.serializer.serialize = function(node, args){
+                    var steps = read_steps.get(editor);
+                    if(!steps || !args || !args.no_events || args.plain_read || args.format === "tree" || !node || !node.ownerDocument)
+                        return serialize.apply(this, arguments);
+                    var copy = node.ownerDocument.implementation.createHTMLDocument("").body, root = copy;
+                    if(node.nodeName === "BODY"){
+                        for(var child = node.firstChild; child; child = child.nextSibling) copy.appendChild(copy.ownerDocument.importNode(child, true));
+                    }
+                    else root = copy.appendChild(copy.ownerDocument.importNode(node, true));
+                    for(var b = 0; b < steps.before.length; b++) steps.before[b](root);
+                    var content = serialize.call(this, root, args);
+                    for(var a = 0; a < steps.after.length && typeof content === "string"; a++) content = steps.after[a](content);
+                    return content;
+                };
+            });
+        }
+
         // A plugin of the editor can mark text with its own elements (for example, a visible
         // no-break space). The editor removes them when its content is read, but in a script they
         // come back as part of the script text. For this reason, the elements in each script are
@@ -1400,9 +1441,9 @@ jQuery(function(){
         // select() of the editor walks each element of the copy at each read, which takes some
         // milliseconds for a long post.
         var script_text_alone = function(editor){
-            editor.on("PreProcess", function(e){
-                if(e.node.nodeType !== 1) return;
-                editor.dom.remove(e.node.querySelectorAll("script *"), true);
+            read_step(editor, function(node){
+                if(node.nodeType !== 1) return;
+                editor.dom.remove(node.querySelectorAll("script *"), true);
             });
         }
 
@@ -1412,11 +1453,21 @@ jQuery(function(){
         // parser of the editor finds a comment. In raw text and in an attribute value, the parser
         // finds no comment, and the match stays escaped. Raw text is the text of a script, a text
         // area or a similar element.
-        // For this reason, filters of the serializer put back each match there. In raw text, the
-        // match goes back as it was written. In an attribute value, the serializer encodes the match
-        // as it encodes all attribute values. Thus a quote or a "<" in the match cannot end the value
-        // or add markup.
+        // For this reason, filters of the serializer put back each match there, as it was written.
         var PROTECTED = /<!--mce:protected ([\w@*+\-.\/%]*)-->/g;
+        // For each editor, the function that writes the tokens of protected_parts_kept in a text as
+        // their matches.
+        var value_tokens = new WeakMap();
+        // protected_comments_kept writes each character of a comment that it keeps as a "%" code, also
+        // each "-" of its "<!--". escape() keeps "-", so the part of a match never holds this code.
+        var KEPT_COMMENT = "%2D";
+        // A protected part can also hold text of a match, before, between or after its comments.
+        // protected_comments_kept writes each character of that text as "%u" and four hex digits. A
+        // character of a comment up to U+00FF has two hex digits, so "%u00" marks the text of a match.
+        var KEPT_TEXT = /((?:%u00[0-9A-F]{2})+)/;
+        // The end of a comment in the text after its "<!--", as a browser reads it. A browser ends
+        // "<!-->" and "<!--->" at once.
+        var COMMENT_END = /^-?>|--!?>/;
         // A browser writes the text of a text area or a title with "&lt;" and "&gt;", also the start
         // and the end of the comment.
         var PROTECTED_ENCODED = /&lt;!--mce:protected ([\w@*+\-.\/%]*)--&gt;/g;
@@ -1431,11 +1482,44 @@ jQuery(function(){
                     return encode ? encode(unescape(part)) : unescape(part);
                 });
             };
-            var attributes_put_back = function(node){
+            // The serializer writes each attribute value encoded, so a match there came back encoded: code
+            // such as "<%= x %>" was no code any more, and a match with a ">" changed at each save. For
+            // this reason, a read writes a token of letters in the place of each match in a value. After
+            // the read, PostProcess writes each match as it was written in the place of its token. The
+            // value gets the quotation mark that no match in it holds.
+            // A read in the tree format gives nodes, and a read with plain_read is a read of a hook
+            // itself. There the match goes back at once.
+            var values = [], value_guard = "mcevalue" + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "v";
+            var value_token = new RegExp(value_guard + "(\\d+)x", "g");
+            var attributes_put_back = function(node, args){
+                var later = args && !args.plain_read && args.format !== "tree";
                 for(var i = 0; i < node.attributes.length; i++){
                     var attribute = node.attributes[i];
-                    if(attribute.value.indexOf("<!--mce:protected ") !== -1) node.attr(attribute.name, put_back(attribute.value, PROTECTED));
+                    if(attribute.value.indexOf("<!--mce:protected ") === -1) continue;
+                    node.attr(attribute.name, later ? attribute.value.replace(PROTECTED, function(comment, part){
+                        return value_guard + (values.push(unescape(part)) - 1) + "x";
+                    }) : put_back(attribute.value, PROTECTED));
                 }
+            };
+            var values_as_written = function(text){
+                return text.replace(value_token, function(token, number){ return values[number] === undefined ? token : values[number]; });
+            };
+            value_tokens.set(editor, values_as_written);
+            // The serializer writes each value in double quotation marks, with each such mark in it
+            // encoded. Thus the text from "=" and a mark to the next mark is one value.
+            var value_with_tokens = new RegExp("=\"([^\"]*" + value_guard + "\\d+x[^\"]*)\"", "g");
+            var values_put_back = function(content){
+                return content.replace(value_with_tokens, function(found, value){
+                    var pieces = value.split(new RegExp("(" + value_guard + "\\d+x)")), double = false, single = false;
+                    for(var p = 1; p < pieces.length; p += 2){
+                        pieces[p] = values_as_written(pieces[p]);
+                        double = double || pieces[p].indexOf("\"") !== -1;
+                        single = single || pieces[p].indexOf("'") !== -1;
+                    }
+                    if(!double || single) return "=\"" + pieces.join("") + "\"";
+                    for(p = 0; p < pieces.length; p += 2) pieces[p] = pieces[p].replace(/'/g, "&#39;");
+                    return "='" + pieces.join("") + "'";
+                });
             };
             var encoded = function(text){ return tinymce.html.Entities.encodeRaw(text, true); };
             // The walk gives to found the root, if it is an element, and each element in it that
@@ -1464,7 +1548,6 @@ jQuery(function(){
             // removes each guard.
             // In an svg element, a browser reads the comment in a style or a script as a comment
             // node, not as text. For this reason, the guards go into the markup of the element.
-            // Limit: a read with no_events gives no PreProcess, and thus gets no guards.
             var guard = "mceprotected" + Math.random().toString(36).slice(2) + "x";
             var guarded_start = /^(\s*)(?=(?:\/\/)?\s*<!--mce:protected )/;
             var guarded_end = /(<!--mce:protected [\w@*+\-.\/%]*-->)(\s*)$/;
@@ -1522,34 +1605,52 @@ jQuery(function(){
                 // element. Its filter for the data-mce-object attribute makes the element again from
                 // the attributes of the preview. The data-mce-html attribute of the preview gives the
                 // content: its markup, escaped. This filter runs first, because it is added first.
+                //
                 // With media_filter_html true, the media plugin writes that markup again with its
                 // sanitizer, when it gets the content and at each read. The sanitizer encodes the
                 // text and the attribute values. It removes some tags and attributes, also in a match,
                 // but it keeps each comment as it is. In an attribute value, the comment has "&lt;"
                 // and "&gt;". The match goes back encoded there, so that a quote cannot end the value.
-                // In text, the match stays a comment with the guard in its name. After the read,
-                // PostProcess puts back the match as it was written. A read with no_events or in the
-                // tree format gives no PostProcess. There the match goes back now, encoded while
-                // media_filter_html is true, else as it was written.
+                // In text, the match stays a comment with the guard in its name.
+                //
+                // After the read, the step of this hook puts back the match as it was written. A read in
+                // the tree format or with plain_read gets no such step. There the match goes back now,
+                // encoded while media_filter_html is true, else as it was written.
+                //
+                // A comment that protected_comments_kept keeps goes back as it was written, and the
+                // sanitizer keeps its text. A protected part can also hold text of a match before,
+                // between or after its comments. KEPT_TEXT finds that text, and it goes back encoded,
+                // as each match there. Otherwise the sanitizer reads the markup of that text as markup.
+                //
+                // The sanitizer writes the end of each comment as "-->", also an end "--!>". It
+                // removes the empty comment "<!---->". It reads no empty comment in "<!-->" or
+                // "<!--->". It writes that text encoded, or as one comment up to the end of a later
+                // comment.
+                //
                 // With media_filter_html false, the markup is the content as it was written. There
                 // the comment in an attribute value has no "&lt;" and "&gt;", so the match goes back
                 // as it was written, as in text.
+                //
                 // Limit: with media_filter_html true, the sanitizer also writes each style attribute
                 // of that markup again, when it gets the content and at each read. A match that is a
                 // whole declaration then comes back as the escaped comment. A match in a color value
                 // comes back in lowercase.
                 editor.serializer.addAttributeFilter("data-mce-object", function(nodes, name, args){
-                    var later = !args.no_events && args.format !== "tree";
+                    var later = !args.plain_read && args.format !== "tree";
                     var filter_on = editor.getParam("media_filter_html", true);
                     var in_text = function(comment, part){
                         if(later) return "<!--" + guard + part + "-->";
-                        return filter_on ? encoded(unescape(part)) : unescape(part);
+                        if(!filter_on) return unescape(part);
+                        if(part.indexOf(KEPT_COMMENT) === -1) return encoded(unescape(part));
+                        return part.split(KEPT_TEXT).map(function(codes, i){
+                            return i % 2 ? encoded(unescape(codes)) : unescape(codes);
+                        }).join("");
                     };
                     for(var i = 0; i < nodes.length; i++){
-                        attributes_put_back(nodes[i]);
+                        attributes_put_back(nodes[i], args);
                         // The live preview of an iframe holds the iframe. The media plugin takes the
                         // width and the height from that iframe.
-                        if(nodes[i].firstChild && nodes[i].firstChild.type === 1) attributes_put_back(nodes[i].firstChild);
+                        if(nodes[i].firstChild && nodes[i].firstChild.type === 1) attributes_put_back(nodes[i].firstChild, args);
                         var html = nodes[i].attr("data-mce-html");
                         if(!html || html.indexOf("mce%3Aprotected") === -1) continue;
                         html = put_back(unescape(html).replace(PROTECTED, in_text), PROTECTED_ENCODED, encoded);
@@ -1578,8 +1679,8 @@ jQuery(function(){
             // each form.
             var filtered = Object.create(null);
             var part_written = /mce(?::|%3A)protected/;
-            var attribute_filter = function(nodes){
-                for(var i = 0; i < nodes.length; i++) attributes_put_back(nodes[i]);
+            var attribute_filter = function(nodes, name, args){
+                for(var i = 0; i < nodes.length; i++) attributes_put_back(nodes[i], args);
             };
             var in_raw_text = function(element){
                 var special = editor.schema.getSpecialElements();
@@ -1630,17 +1731,2604 @@ jQuery(function(){
                     editor.serializer.addNodeFilter(names[n], markup_filter);
                 }
             };
-            editor.on("SetContent", function(e){
+            // SettleSetContent gives the document of a round of protected_comments_kept.
+            var filters_added = function(e, body){
                 if(typeof e.content === "string" && !part_written.test(e.content)) return;
                 special_names_filtered();
-                names_filtered(editor.getBody());
-            });
-            editor.on("PreProcess", function(e){ guards_added(e.node); });
+                names_filtered(body);
+            };
+            editor.on("SetContent", function(e){ filters_added(e, editor.getBody()); });
+            editor.on("SettleSetContent", function(e){ filters_added(e, e.body); });
             // The filter for data-mce-object leaves each match in the text of media content as a
             // comment with the guard in its name. Only that filter writes such a comment.
             var media_part = new RegExp("<!--" + guard + "([\\w@*+\\-.\\/%]*)-->", "g");
-            editor.on("PostProcess", function(e){
-                if(typeof e.content === "string" && e.content.indexOf(guard) !== -1) e.content = put_back(e.content, media_part);
+            read_step(editor, guards_added, function(content){
+                if(content.indexOf(guard) !== -1) content = put_back(content, media_part);
+                if(values.length) content = values_as_written(values_put_back(content));
+                values = [];
+                return content;
+            });
+        }
+
+        // A marker takes the place of a match of the protect setting in a copy of the content. It has
+        // letters: the prefix, the number of the match in letters, and "z". With as_text, a "0" can
+        // come before them. Thus a marker cannot end a comment or a tag. The prefix has random
+        // letters, so that the content cannot spell it.
+        //
+        // A browser reads a "<" and a letter as the start of a tag. It reads a "<" before a part that
+        // starts with no letter as text. Thus with as_text, the marker of such a part starts with "0".
+        // A part that starts with "!", "/" or "?" keeps the letters: a "<" before it starts markup
+        // that ends at a ">".
+        //
+        // The letters of a marker must not change a match of a later pattern, and a later pattern
+        // must not match in an earlier match. For this reason, the search of each pattern reads a
+        // text with one character, EARLIER, in the place of each earlier match. Then it finds the
+        // place of each match in the copy.
+        //
+        // A pattern can read that character as any other character. Thus "[^>]*" goes through an
+        // earlier match, and "\w" does not. A match that holds an earlier match holds its marker.
+        // A lookahead cannot read the text of an earlier match. A match that is only that
+        // character does not count.
+        var EARLIER = String.fromCharCode(0xFFFC);
+        // The first character of a probe of text for DOMParser. It is a part of no markup, so the read of
+        // the text around the probe does not change.
+        var TEXT_PROBE = String.fromCharCode(0xE000);
+        // The probes of a text at which a browser reads markup, or null when no probe can say that.
+        // Each probe is TEXT_PROBE and a sentinel, and DOMParser reads the text. A browser reads markup
+        // at a probe that is text of an element with no raw text. In a CDATA section, the text after
+        // the probe starts with a "<" and the start of a name, and a browser reads no markup there.
+        // Text nodes that follow each other count as one text, because a browser can split a long
+        // text. A browser drops text in content with a frameset, and in a template after a col
+        // element: the function then gives null.
+        var RAW_TEXT_ELEMENT = /^(?:script|style|textarea|title|xmp|iframe|noembed|noframes|plaintext)$/i;
+        var probes_in_markup = function(probed, found){
+            if(/<frameset/i.test(probed) || (/<template/i.test(probed) && /<col/i.test(probed))) return null;
+            var reads = Object.create(null);
+            var walk = function(node, element){
+                for(var child = node.firstChild, data = ""; child; child = child.nextSibling){
+                    if(child.nodeType === 3 && element){
+                        data += child.data;
+                        if(child.nextSibling && child.nextSibling.nodeType === 3) continue;
+                        var raw = element.namespaceURI === "http://www.w3.org/1999/xhtml" && RAW_TEXT_ELEMENT.test(element.nodeName);
+                        if(!raw && data.indexOf(TEXT_PROBE) !== -1) data.replace(found, function(sentinel, letters, from){
+                            if(!/^<[!?\/a-z]/i.test(data.substr(from + sentinel.length, 2))) reads[sentinel] = true;
+                            return sentinel;
+                        });
+                        data = "";
+                    }
+                    if(child.nodeName === "TEMPLATE" && child.content) walk(child.content, child);
+                    walk(child, child);
+                }
+            };
+            walk(new DOMParser().parseFromString(probed, "text/html"), null);
+            return reads;
+        };
+        var match_markers = function(name, as_text){
+            var letters = "mce" + name + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "");
+            var prefix = letters + "q", text_prefix = "0" + letters + "w";
+            var found = new RegExp((as_text ? "(?:" + prefix + "|" + text_prefix + ")" : prefix) + "([a-j]+)z", "g");
+            var at_start = new RegExp("^" + found.source);
+            var markers = {
+                found: found,
+                // The marker that starts the text, or null.
+                at_start: function(text){
+                    var marker = at_start.exec(text);
+                    return marker && marker[0];
+                },
+                // Writes each marker back as its part, or as the result of write for its part and the marker.
+                as_written: function(text, parts, write){
+                    return text.replace(found, function(marker, letters){
+                        var part = parts[Number(letters.replace(/[a-j]/g, function(letter){ return "abcdefghij".indexOf(letter); }))];
+                        return write ? write(part, marker) : part;
+                    });
+                },
+                // Adds the part to parts, and gives its marker.
+                marker_for: function(parts, part){
+                    var number = String(parts.push(part) - 1).replace(/\d/g, function(digit){ return "abcdefghij".charAt(digit); });
+                    return (as_text && !/^[a-zA-Z!\/?]/.test(part) ? text_prefix : prefix) + number + "z";
+                },
+                // Writes each match as a marker, and adds the match to parts. The markers of others, a
+                // list of other markers in the content, count as the markers of this list.
+                //
+                // The search finds the matches as replace() finds them. A pattern without the "g" flag,
+                // or a string, gives its first match only, unless every is true. A match in the
+                // protected part of a comment that protected_comments_kept keeps does not count,
+                // because that part is hidden. A match that starts the comment is also in that part.
+                // Thus the first match can be a match after that comment.
+                marked: function(content, patterns, parts, others, every){
+                    var lists = [markers].concat(others || []);
+                    tinymce.each(patterns, function(pattern){
+                        // The markers of the content in their order. Each span gives the start and the
+                        // end of a marker in the content. Then it gives the start and the end of the
+                        // place of that marker in all, the text of the search. The last item is the
+                        // text in that place: EARLIER, or no text for an empty match of this list.
+                        var spans = [], all = "", from = 0;
+                        tinymce.each(lists, function(list){
+                            content.replace(list.found, function(marker, letters, at){
+                                var empty = list === markers && markers.as_written(marker, parts) === "";
+                                spans.push([at, at + marker.length, 0, 0, empty ? "" : EARLIER]);
+                                return marker;
+                            });
+                        });
+                        spans.sort(function(a, b){ return a[0] - b[0]; });
+                        tinymce.each(spans, function(span){
+                            all += content.slice(from, span[0]);
+                            span[2] = all.length;
+                            all += span[4];
+                            span[3] = all.length;
+                            from = span[1];
+                        });
+                        all += content.slice(from);
+                        // A copy of the pattern with the "g" flag, so that the search can start at each character.
+                        var regex = Object.prototype.toString.call(pattern) === "[object RegExp]";
+                        var search = regex ?
+                            new RegExp(pattern.source, pattern.flags.indexOf("g") === -1 ? pattern.flags + "g" : pattern.flags) :
+                            new RegExp(String(pattern).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"), "g");
+                        var first_only = !every && (!regex || !pattern.global), written = "", last = 0, match;
+                        // True when the match from start to end is only the place of an earlier match.
+                        var is_earlier = function(start, end){
+                            for(var s = 0; s < spans.length; s++){
+                                if(start === spans[s][2] && end === spans[s][3]) return true;
+                            }
+                            return false;
+                        };
+                        // The place in the content of a place in all. A start is after each earlier
+                        // match that ends before it or at it. An end is before each earlier match that
+                        // starts after it or at it.
+                        var in_content = function(place, is_end){
+                            var at = place;
+                            for(var s = 0; s < spans.length; s++){
+                                if(is_end ? spans[s][2] < place : spans[s][3] <= place) at += spans[s][1] - spans[s][0] - (spans[s][3] - spans[s][2]);
+                            }
+                            return at;
+                        };
+                        // After an empty match, or a match that does not count, the search goes on at the
+                        // next character. With the "u" or the "v" flag, a character can be two code units.
+                        // A search from the second unit starts again at the first, and finds the same match.
+                        var two_units = regex && /[uv]/.test(search.flags);
+                        var next = function(at){
+                            var code = all.charCodeAt(at);
+                            return two_units && code >= 0xD800 && code <= 0xDBFF && (all.charCodeAt(at + 1) & 0xFC00) === 0xDC00 ? at + 2 : at + 1;
+                        };
+                        while((match = search.exec(all))){
+                            var start = match.index, end = start + match[0].length, skipped = is_earlier(start, end);
+                            if(end === start || skipped) search.lastIndex = next(start);
+                            if(skipped) continue;
+                            var first = in_content(start), after = in_content(end, true);
+                            written += content.slice(last, first) + markers.marker_for(parts, markers.as_written(content.slice(first, after), parts));
+                            last = after;
+                            if(first_only) break;
+                        }
+                        content = written + content.slice(last);
+                    });
+                    return content;
+                }
+            };
+            return markers;
+        };
+
+        // A match can start with the end of a tag, ">" or "/>", or end with the start of a tag, "<" or
+        // "</". A comment of the protect setting in that place breaks the tag: the editor reads the
+        // rest of the tag as text. For this reason, those characters stay in the copy as they are,
+        // and only the rest of the match keeps a marker.
+        //
+        // A match can also end with the "<" and the first characters of the name. It can also
+        // start in a tag that starts before it, and hold the ">" of that tag. Then the part of the
+        // match in the tag stays in the copy. Such a match starts in the name, or the parser reads
+        // its comment in the tag, outside a quoted value. A match that holds a "<" and more than a
+        // name is code for the editor, and stays one marker.
+        //
+        // The same applies to a processing instruction. A match can end with its start, "<?" or
+        // "<" before the "?". It can start with its end, "?>" or ">" after the "?". It can also end
+        // with that "?>", or with the "?" before the ">".
+        //
+        // The parser of the editor reads the copy to find those places. There each marker is a
+        // comment of the protect setting, because the editor gets a comment in that place. The
+        // shown callback writes the other markers of the copy as the editor gets them. A sentinel of
+        // letters goes after each ">" or "/>" that starts a match, and before each "<" or "</" that
+        // ends a match. A sentinel also goes after the ">" of a "?>" that the match ends with or
+        // ends before.
+        //
+        // The parser gives the text between two tags. A text that starts with a sentinel shows the
+        // end of a tag or of a processing instruction before it. A comment, a CDATA section or a
+        // doctype can also end there. The parser gives each of those to a callback, so the text
+        // counts only when the callback before it is not one of those. The parser runs without
+        // validation, so that each start tag also goes to a callback. At the end of a match, a
+        // "?>" counts only after the callback of a processing instruction.
+        //
+        // A text that ends with a sentinel shows the start of a tag or of a processing instruction
+        // after it, when a name follows. The parser reads a tag that nothing closes as text, up to
+        // the end of the content.
+        // Then that text comes next, and the place does not count. The ">" of a comment can also
+        // end that tag, outside a quoted value. The parser then gives a part of the comment as an
+        // attribute name, with the marker in it. Such a tag is broken, and the place does not count.
+        //
+        // A ">" that ends no tag can end a comment, and thus change the reading after it. For this
+        // reason, the parser reads the copy again with only the places that counted, until each
+        // place counts.
+        var tag_ends_given_back = function(editor, markers, sentinels, copy, parts, shown, given){
+            var places = [], inner = [], by_marker = Object.create(null);
+            copy.replace(markers.found, function(marker, letters, at){
+                var part = markers.as_written(marker, parts), lead = /^[\/?]?>/.exec(part), rest = lead ? part.slice(lead[0].length) : part;
+                var tail = /<[\/?]?(?:[A-Za-z][A-Za-z0-9\-_:.]*)?$/.exec(rest), close = tail ? null : /\?>?$/.exec(rest);
+                if(close && close[0] === "?" && copy.charAt(at + marker.length) !== ">") close = null;
+                var place = {marker: marker, at: at, part: part, lead: lead ? lead[0] : "", tail: tail ? tail[0] : "", close: close ? close[0] : ""};
+                if(lead || tail || close) places.push(place);
+                // The match can start in a tag only when a "<" comes after the last ">" before it.
+                if(!lead && part.indexOf(">") !== -1 && copy.lastIndexOf("<", at) > copy.lastIndexOf(">", at)) inner.push(place);
+                return marker;
+            });
+            if(!places.length && !inner.length) return copy;
+            // The editor drops a tag of an element that its schema does not hold, and the "<" of the match
+            // goes with that tag. Thus the start of a tag counts only for an element of that schema. The
+            // name of the element is the name in the match and the name characters after the match.
+            places = tinymce.grep(places, function(place){
+                var named = /^<\/?([A-Za-z][A-Za-z0-9\-_:.]*)?$/.exec(place.tail);
+                var name = named ? (named[1] || "") + /^[A-Za-z0-9\-_:.]*/.exec(copy.substr(place.at + place.marker.length, 64))[0] : "";
+                if(/^[A-Za-z]/.test(name) && !editor.schema.getElementRule(name.toLowerCase())) place.tail = "";
+                return place.lead || place.tail || place.close;
+            });
+            if(!places.length && !inner.length) return copy;
+            // The parser of the editor reads no tag whose "<" a match holds. Thus it can read a tag in the
+            // attributes of that tag, where a browser reads none. For this reason, the start of a tag at
+            // the end of a match counts only where a browser reads text. DOMParser reads the content as
+            // it was written, with a probe of text before each such start. A probe in no Text node is in
+            // a tag, in an attribute value or in a comment, and its place does not count.
+            //
+            // A browser can split a long text into more than one Text node, so the search reads the Text
+            // nodes that follow each other as one text. A browser drops text in content with a frameset,
+            // and in a template after a col element. Such content gets no probe.
+            var probes = [], tails = Object.create(null);
+            tinymce.each(places, function(place){
+                if(!place.tail) return;
+                place.probe = sentinels.marker_for(probes, "");
+                tails[place.marker] = place;
+            });
+            var probed = !probes.length ? "" : shown(copy.replace(markers.found, function(marker){
+                var place = tails[marker];
+                if(!place) return markers.as_written(marker, parts);
+                return place.part.slice(0, place.part.length - place.tail.length) + TEXT_PROBE + place.probe + place.tail;
+            }));
+            if(probes.length && !/<frameset/i.test(probed) && !(/<template/i.test(probed) && /<col/i.test(probed))){
+                var in_text = Object.create(null);
+                var read_probes = function(node){
+                    for(var child = node.firstChild, data = ""; child; child = child.nextSibling){
+                        if(child.nodeType === 3){
+                            data += child.data;
+                            if(child.nextSibling && child.nextSibling.nodeType === 3) continue;
+                            if(data.indexOf(TEXT_PROBE) !== -1) data.replace(sentinels.found, function(probe){ in_text[probe] = true; return probe; });
+                            data = "";
+                        }
+                        if(child.nodeName === "TEMPLATE" && child.content) read_probes(child.content);
+                        read_probes(child);
+                    }
+                };
+                read_probes(new DOMParser().parseFromString(probed, "text/html"));
+                places = tinymce.grep(places, function(place){
+                    if(place.tail && !in_text[place.probe]) place.tail = "";
+                    return place.lead || place.tail || place.close;
+                });
+                if(!places.length && !inner.length) return copy;
+            }
+            var rest_of = function(place){
+                return place.part.slice(place.lead.length, place.part.length - place.tail.length - place.close.length);
+            };
+            var atom = function(marker){ return "<!--mce:protected " + marker + "-->"; };
+            var at_end = new RegExp("(?:" + sentinels.found.source + ")$"), in_name = new RegExp(markers.found.source);
+            var before_end = new RegExp("(" + sentinels.found.source + ")>", "g");
+            // The markers that the parser reads in an attribute name.
+            var in_tag = Object.create(null);
+            // The parser reads the copy until each place counts.
+            var settled = function(){
+                for(var all = false; !all;){
+                    var list = [], ends = Object.create(null), starts = Object.create(null), closes = Object.create(null);
+                    var moved = Object.create(null), counted = Object.create(null);
+                    by_marker = Object.create(null);
+                    in_tag = Object.create(null);
+                    tinymce.each(places, function(place){ by_marker[place.marker] = place; });
+                    var text = shown(copy.replace(markers.found, function(marker){
+                        var place = by_marker[marker];
+                        if(!place) return atom(marker);
+                        place.after = place.lead && sentinels.marker_for(list, "");
+                        place.before = place.tail && sentinels.marker_for(list, "");
+                        place.closed = place.close && sentinels.marker_for(list, "");
+                        if(place.after) ends[place.after] = true;
+                        if(place.before) starts[place.before] = true;
+                        if(place.closed) closes[place.closed] = true;
+                        if(place.close === "?") moved[place.closed] = true;
+                        return place.lead + place.after + (rest_of(place) && atom(marker)) + place.before + place.tail + place.close + place.closed;
+                    }).replace(before_end, function(found, sentinel){ return moved[sentinel] ? ">" + sentinel : found; }));
+                    var kind = "", open = null, open_end = false;
+                    // The parser gives no callback for an end tag that no open element has, and the editor drops
+                    // that tag. Thus the start of an end tag counts only when the callback of an end tag comes
+                    // next.
+                    var no_end_tag = function(){ if(open && open_end) delete counted[open]; };
+                    var token = function(name){
+                        return function(){
+                            if(name !== "end") no_end_tag();
+                            kind = name;
+                            open = null;
+                        };
+                    };
+                    new tinymce.html.SaxParser({
+                        validate: false,
+                        start: function(name, attributes){
+                            no_end_tag();
+                            for(var a = 0; a < attributes.length; a++){
+                                var named = in_name.exec(attributes[a].name), value = attributes[a].value || "";
+                                // A protect comment of the content can end the tag in the same way. The parser then
+                                // gives the start of that comment as an attribute name, or the comment after an open
+                                // quotation mark as a value.
+                                if(open && !named && (/--mce:protected$/.test(attributes[a].name) || /^["'][^"']*<!--mce:protected/.test(value))) delete counted[open];
+                                if(!named) continue;
+                                in_tag[named[0]] = true;
+                                if(open) delete counted[open];
+                            }
+                            kind = "start";
+                            open = null;
+                        },
+                        end: token("end"),
+                        comment: token("comment"),
+                        cdata: token("cdata"),
+                        doctype: token("doctype"),
+                        pi: token("pi"),
+                        text: function(value){
+                            no_end_tag();
+                            if(open && value === tinymce.html.Entities.decode(text.slice(text.indexOf(open) + open.length))) delete counted[open];
+                            open = null;
+                            var first = sentinels.at_start(value), last = at_end.exec(value);
+                            if(first && ends[first] && !/^(?:comment|cdata|doctype)$/.test(kind)) counted[first] = true;
+                            if(first && closes[first] && kind === "pi") counted[first] = true;
+                            var after_last = last && starts[last[0]] ? text.slice(text.indexOf(last[0]) + last[0].length) : "";
+                            if(/^<(?:\/?[A-Za-z]|\?[^\s\/<>])/.test(after_last)){
+                                counted[last[0]] = true;
+                                open = last[0];
+                                open_end = after_last.charAt(1) === "/";
+                            }
+                            kind = "text";
+                        }
+                    }, editor.schema).parse(text);
+                    no_end_tag();
+                    all = true;
+                    places = tinymce.grep(places, function(place){
+                        if(place.lead && !counted[place.after]){
+                            place.lead = "";
+                            all = false;
+                        }
+                        if(place.tail && !counted[place.before]){
+                            place.tail = "";
+                            all = false;
+                        }
+                        if(place.close && !counted[place.closed]){
+                            place.close = "";
+                            all = false;
+                        }
+                        return place.lead || place.tail || place.close;
+                    });
+                }
+            };
+            settled();
+            // The end in the part of a start tag that starts before the part, or 0. The parser reads
+            // the copy with the part as text. One sentinel goes before the part, and one after each
+            // ">" of the part. The tag counts when its callback gives the first sentinel in the name
+            // or in an attribute. The text after it must also start with a sentinel of a ">".
+            var tag_end_in = function(place){
+                var list = [], start = sentinels.marker_for(list, ""), lengths = Object.create(null), length = 0, holds = false;
+                var until = place.part.length - place.tail.length - place.close.length;
+                var as_text = start + place.part.slice(0, until).replace(/>/g, function(found, at){
+                    var after = sentinels.marker_for(list, "");
+                    lengths[after] = at + 1;
+                    return found + after;
+                }) + place.part.slice(until);
+                var has = function(text){ return (text || "").indexOf(start) !== -1; };
+                var other = function(){ holds = false; };
+                new tinymce.html.SaxParser({
+                    validate: false,
+                    start: function(name, attributes){
+                        holds = has(name);
+                        for(var a = 0; a < attributes.length; a++) holds = holds || has(attributes[a].name) || has(attributes[a].value);
+                    },
+                    end: other,
+                    comment: other,
+                    cdata: other,
+                    doctype: other,
+                    pi: other,
+                    text: function(value){
+                        var first = sentinels.at_start(value);
+                        if(!length && holds && first && lengths[first]) length = lengths[first];
+                        holds = false;
+                    }
+                }, editor.schema).parse(shown(copy.replace(markers.found, function(marker){
+                    var set = by_marker[marker];
+                    if(marker === place.marker) return as_text;
+                    return set ? set.lead + (rest_of(set) && atom(marker)) + set.tail + set.close : atom(marker);
+                })));
+                return length;
+            };
+            // The parser reads an end tag only as "</", a name and ">". It gives the name of the open
+            // element to the callback, and no callback for a name that no open element has. Thus
+            // tag_end_in finds no end tag. The text before the part and the part give that tag, and
+            // settled then tests that a tag ends there.
+            // Whether the text of a tag ends in a quoted attribute value.
+            var in_open_value = function(text){
+                for(var at = 0, quote = ""; at < text.length; at++){
+                    var character = text.charAt(at);
+                    if(quote) quote = character === quote ? "" : quote;
+                    else if((character === "\"" || character === "'") && /=[\t\n\f\r ]*$/.test(text.slice(0, at))) quote = character;
+                }
+                return quote !== "";
+            };
+            var more = false;
+            tinymce.each(inner, function(place){
+                var named = /<\/?(?:[A-Za-z][A-Za-z0-9\-_:.]*)?$/.exec(copy.slice(0, copy.indexOf(place.marker)));
+                var end_tag = named && /^<\/[A-Za-z][A-Za-z0-9\-_:.]*>/.exec(named[0] + place.part), length = 0;
+                if(place.lead) return;
+                if(end_tag) length = end_tag[0].length - named[0].length;
+                else if(in_tag[place.marker] || named) length = tag_end_in(place);
+                if(!length || length > place.part.length - place.tail.length - place.close.length) return;
+                place.lead = place.part.slice(0, length);
+                // The match can start a new token of the tag: white space, a "/", a "=" or a quote comes
+                // before it, outside a quoted value. Its part in the tag is then code, for example "<%= x %>": the
+                // editor would read it as attributes of the tag, and drop them. A part with a "<" is code
+                // too, also right after a name.
+                var before = copy.slice(copy.lastIndexOf("<", place.at), place.at);
+                place.code = !end_tag && !in_open_value(before) && (/[\t\n\f\r \/="']$/.test(before) || place.lead.indexOf("<") !== -1);
+                if(places.indexOf(place) === -1) places.push(place);
+                more = true;
+            });
+            if(more) settled();
+            by_marker = Object.create(null);
+            tinymce.each(places, function(place){ by_marker[place.marker] = place; });
+            // given takes the marker of each match whose end gave back the start of a start tag.
+            return copy.replace(markers.found, function(marker, letters, at){
+                var place = by_marker[marker];
+                if(!place) return marker;
+                var rest = rest_of(place) && markers.marker_for(parts, rest_of(place));
+                if(given && rest && place.tail && /^<[A-Za-z]/.test(place.tail + copy.substr(at + marker.length, 1))) given[rest] = true;
+                // given takes the marker of an empty part after the code of a match in a tag, with the length
+                // of the code and the marker of the rest of the match.
+                var code = "";
+                if(given && place.lead && place.code){
+                    code = markers.marker_for(parts, "");
+                    given[code] = {code: place.lead.length, rest: rest};
+                }
+                return place.lead + code + rest + place.tail + place.close;
+            });
+        };
+
+        // Gives the function that writes a hidden comment of the copy as its match. hidden gives the
+        // markers of the comments of the protect setting in the copy. matches_protected_once and
+        // protected_comments_kept use that function.
+        //
+        // Only a raw write, for example an undo, gives the markup of the editor, where such a comment
+        // holds a match. At another write, is_raw is false. The content then holds that comment as
+        // text that somebody wrote, and the function gives it back as it is. A protected part of
+        // protected_comments_kept is no such text: that listener wrote it at a write of this task.
+        // kept lists those parts, and the function writes each of them as its match at each write.
+        var hidden_matches = function(editor, hidden, copy, is_raw, kept){
+            var places = null;
+            // The hidden markers in an attribute value and in the text of a text area or a title, as the
+            // parser of the editor reads the copy. A browser writes a "<" and a ">" there as "&lt;" and
+            // "&gt;". The matches are not markers in this copy, so a match that holds a tag can change
+            // that reading.
+            var encoded_places = function(){
+                var found = Object.create(null), name = null;
+                var mark = function(text){ text.replace(hidden.found, function(marker){ found[marker] = true; return marker; }); };
+                new tinymce.html.SaxParser({
+                    validate: editor.settings.validate,
+                    start: function(element, attributes){
+                        name = element;
+                        for(var a = 0; a < attributes.length; a++) mark(attributes[a].value);
+                    },
+                    text: function(text, raw){
+                        if(raw && (name === "textarea" || name === "title")) mark(text);
+                    }
+                }, editor.schema).parse(copy);
+                return found;
+            };
+            // The match of a hidden comment. The form with "&lt;" and "&gt;" is a comment of the
+            // protect setting only in an attribute value and in the text of a text area or a title.
+            // Elsewhere it is text of the content, and stays as it is.
+            return function(comment, marker){
+                if(!is_raw && (!kept || kept.indexOf(comment) === -1)) return comment;
+                var form = PROTECTED;
+                if(comment.indexOf("&lt;") === 0){
+                    places = places || encoded_places();
+                    if(!places[marker]) return comment;
+                    form = PROTECTED_ENCODED;
+                }
+                return comment.replace(form, function(found, part){ return unescape(part); });
+            };
+        };
+
+        // TinyMCE runs each pattern of the protect setting over the whole content. A pattern can then
+        // match in the comment that an earlier pattern wrote, and the read gives back the match broken.
+        // An undo writes the markup of the editor again, with the comments, and the patterns run again.
+        // For this reason, the listener writes the comments in place of TinyMCE. It hides each comment
+        // of the protect setting, and writes each match as a marker, one pattern after the other. Then
+        // it writes each marker as the comment that TinyMCE writes.
+        //
+        // At an undo, a match of a later pattern can hold a whole hidden comment, for example when the
+        // editor changed the markup around it. Its part then gets the match of that comment, not the
+        // comment. Otherwise the read gives back the comment, and the match is lost. At a write that
+        // is not raw, such a comment in a match is text of the match, and stays as it is.
+        //
+        // Before the listener writes the comments, tag_ends_given_back takes the start or the end
+        // of a tag out of each match. Then instructions_kept writes each processing instruction
+        // with a match as one part.
+        //
+        // TinyMCE reads the setting after PostRender and adds its listener. At PostRender, the setting
+        // becomes an empty list, and the listener goes where TinyMCE adds its listener. When the
+        // editor is removed, the setting gets the patterns back. Core can make a new editor from the
+        // settings of a removed editor, for example at the drop of a custom field.
+        //
+        // PROTECTED_COMMENT finds the comment in each form that the markup of the editor has. Each form
+        // has its own end: the part of a comment holds a "-->" of its match as "--%3E".
+        //
+        // Limit: the fullpage plugin reads the empty list, and writes no match as a comment before it
+        // splits the page. A match that holds "<body" or "</body" can then split it at the wrong place.
+        var PROTECTED_COMMENT = new RegExp([
+            "<!--mce:protected [\\w@*+\\-.\\/%]*?-->",
+            "&lt;!--mce:protected [\\w@*+\\-.\\/%]*?--&gt;",
+            "%3C%21--mce%3Aprotected%20[\\w@*+\\-.\\/%]*?--%3E",
+            "%26lt%3B%21--mce%3Aprotected%20[\\w@*+\\-.\\/%]*?--%26gt%3B"
+        ].join("|"), "g");
+        var matches_protected_once = function(editor){
+            var patterns = editor.settings.protect;
+            if(!patterns) return;
+            var hidden = match_markers("protectedhidden"), markers = match_markers("protectedmatch");
+            var sentinels = match_markers("protectedtagend");
+            // The editor reads the text from "<?" and a name to the next "?>" or "/>" as a processing
+            // instruction. It writes that text encoded, also at each read. A comment of the protect
+            // setting there then comes back escaped. For this reason, a processing instruction that
+            // holds a match or a hidden comment becomes one part, with its "<?" and its end.
+            //
+            // The editor reads a CDATA section from "<![CDATA[" to the next "]]>", and removes each
+            // "<!--" and "-->" from its text. A comment of the protect setting there then comes back
+            // as text. For this reason, a CDATA section that holds a match or a hidden comment becomes
+            // one part too. cdata_text gives a text as the parser gives the text of a CDATA section.
+            //
+            // The parser of the editor reads the marked copy to find each processing instruction.
+            // There each marker is a comment of the protect setting with the marker as its text,
+            // because the editor gets a comment in that place. A hidden comment in another form is
+            // text there, and stays as it is.
+            //
+            // The parser gives the name and the text, but no position. The first marker of the text
+            // gives the place in the marked copy. The start is a "<?" and the name before that
+            // marker, and the end is a ">" after it. The search takes the first start and end that
+            // give the same name and text. The parser also ends a processing instruction at a "?"
+            // or a "/" that ends the content. Thus the end of the copy is the last end of the search.
+            var INSTRUCTION = /^<\?([^\s\/<>]+) ?([\w\W]*?)[?\/]>$/;
+            var either = new RegExp(markers.found.source + "|" + hidden.found.source);
+            var cdata_text = function(text){
+                while(/<!--|--!?>/.test(text)) text = text.replace(/<!--|--!?>/g, "");
+                return text;
+            };
+            var instructions_kept = function(marked, parts, comments){
+                if((marked.indexOf("<?") === -1 && marked.indexOf("<![CDATA[") === -1) || !either.test(marked)) return marked;
+                var as_comments = function(text){
+                    return hidden.as_written(text.replace(markers.found, "<!--mce:protected $&-->"), comments, function(comment, marker){
+                        return comment.indexOf("<!--") === 0 ? "<!--mce:protected " + marker + "-->" : comment;
+                    });
+                };
+                var spans = [];
+                new tinymce.html.SaxParser({
+                    validate: false,
+                    cdata: function(text){
+                        var marker = either.exec(text || "");
+                        if(!marker) return;
+                        var at = marked.indexOf(marker[0]), end = marked.indexOf("]]>", at);
+                        for(var start = marked.lastIndexOf("<![CDATA[", at); start !== -1 && end !== -1; start = start > 0 ? marked.lastIndexOf("<![CDATA[", start - 1) : -1){
+                            if(marked.indexOf("]]>", start) !== end) break;
+                            if(cdata_text(as_comments(marked.slice(start + 9, end))) !== text) continue;
+                            spans.push([start, end + 3]);
+                            return;
+                        }
+                    },
+                    pi: function(name, text){
+                        var marker = either.exec(text || "");
+                        if(!marker) return;
+                        var at = marked.indexOf(marker[0]), longest = name.length + text.length + 5;
+                        for(var start = marked.lastIndexOf("<?" + name, at); start !== -1; start = start > 0 ? marked.lastIndexOf("<?" + name, start - 1) : -1){
+                            for(var end = marked.indexOf(">", at), last = false; !last; end = marked.indexOf(">", end + 1)){
+                                last = end === -1;
+                                var stop = last ? marked.length : end + 1, token = as_comments(marked.slice(start, stop)) + (last ? ">" : "");
+                                if(token.length > longest) break;
+                                var read = INSTRUCTION.exec(token);
+                                if(!read || read[1] !== name || read[2] !== text) continue;
+                                spans.push([start, stop]);
+                                return;
+                            }
+                        }
+                    }
+                }, editor.schema).parse(as_comments(marked));
+                var written = "", last = 0;
+                tinymce.each(spans, function(span){
+                    written += marked.slice(last, span[0]) + markers.marker_for(parts, markers.as_written(marked.slice(span[0], span[1]), parts));
+                    last = span[1];
+                });
+                return written + marked.slice(last);
+            };
+            var protect = function(content, raw, kept){
+                var comments = [], parts = [];
+                var copy = hidden.marked(content, [PROTECTED_COMMENT], comments);
+                var matched = hidden_matches(editor, hidden, copy, raw, kept);
+                var marked = tag_ends_given_back(editor, markers, sentinels, markers.marked(copy, patterns, parts, [hidden]), parts, function(text){
+                    return hidden.as_written(text, comments);
+                });
+                marked = instructions_kept(marked, parts, comments);
+                return hidden.as_written(markers.as_written(marked, parts, function(part){
+                    return "<!--mce:protected " + escape(hidden.as_written(part, comments, matched)) + "-->";
+                }), comments);
+            };
+            editor.on("PostRender", function(){
+                editor.settings.protect = [];
+                editor.on("BeforeSetContent", function(e){
+                    if(typeof e.content === "string") e.content = protect(e.content, e.format === "raw", e.kept_parts);
+                });
+            });
+            editor.on("remove", function(){ editor.settings.protect = patterns; });
+        }
+
+        // The protect setting writes each match as a comment. In a comment of the content, the end of
+        // that comment also ends the comment around it. For this reason, the listener writes each
+        // comment with a match as one protected part, before matches_protected_once writes the
+        // matches. TinyMCE gives back that part as it was written.
+        //
+        // The listener finds the comments as a browser reads them: DOMParser reads a copy where each
+        // match is a marker. Thus a comment counts also where the editor reads raw text, for example
+        // in the title or the style of an svg. There a filter of protected_parts_kept gives back the
+        // part as it was written. The protected part writes each character as a "%" code, so that
+        // protected_parts_kept can tell it from a match.
+        //
+        // A browser can end a comment in a match, for example at a "-->". Thus the listener keeps a
+        // comment only when DOMParser also reads that comment in the content. A comment can also start
+        // at a "<!--" in a match, or at a "<!--" that a match holds only a part of. That comment
+        // counts only when the content after the match ends it before the next "<". A "<!--" that
+        // starts with the "<!" of the content needs no such end. A match can also hold the end of a
+        // comment, or only a part of it, and the protected part then holds that match.
+        //
+        // DOMParser runs no script and loads nothing. It reads the content of a noscript element as
+        // markup, but a page and the editor read it as raw text. There the filter also gives back the
+        // part as it was written. The listener runs before page_break_separators_kept, so a page break
+        // separator in such a comment stays in it.
+        var protected_comments_kept = function(editor){
+            var patterns = editor.settings.protect;
+            if(!patterns) return;
+            // unescape() reads "%" and two hex digits, or "%u" and four hex digits.
+            var encoded = function(text){
+                return text.replace(/[\s\S]/g, function(character){
+                    var code = character.charCodeAt(0).toString(16).toUpperCase();
+                    return code.length > 2 ? "%u" + ("000" + code).slice(-4) : "%" + ("0" + code).slice(-2);
+                });
+            };
+            // The text of a match outside the comments of a protected part gets "%u" and four hex
+            // digits for each character. KEPT_TEXT of protected_parts_kept finds that text.
+            var outside = function(text){
+                return text.replace(/[\s\S]/g, function(character){
+                    return "%u" + ("000" + character.charCodeAt(0).toString(16).toUpperCase()).slice(-4);
+                });
+            };
+            // A browser reads a CR, or a CR and a LF, as one LF. It reads a NUL in a comment as the
+            // replacement character (U+FFFD).
+            var as_read = function(text){ return text.replace(/\r\n?/g, "\n").replace(/\0/g, String.fromCharCode(0xFFFD)); };
+            // The texts of the comments, as a browser reads the content. The content of a template
+            // element is not in the tree of the document, so the walk goes through it too.
+            // With instructions, the texts also give each processing instruction, with its name:
+            // a browser can make a node of a processing instruction.
+            var browser_comments = function(content, instructions){
+                var texts = [];
+                var walk = function(node){
+                    for(var child = node.firstChild; child; child = child.nextSibling){
+                        if(child.nodeType === 8) texts.push(child.data);
+                        if(instructions && child.nodeType === 7) texts.push(child.target + child.data);
+                        if(child.nodeName === "TEMPLATE" && child.content) walk(child.content);
+                        walk(child);
+                    }
+                };
+                walk(new DOMParser().parseFromString(content, "text/html"));
+                return texts;
+            };
+            // The copy also hides each comment of the protect setting, for example after an undo. Such a
+            // comment holds a match, but it is no comment of the content. A pattern cannot match in such
+            // a comment, as in matches_protected_once. Each form of that comment starts with no letter,
+            // so its marker starts with "0". Thus DOMParser reads a "<" before it as text, as a browser
+            // reads a "<" before that comment.
+            var markers = match_markers("protectedcomment", true), hidden = match_markers("protectedcommenthidden", true);
+            var sentinels = match_markers("protectedcommenttagend");
+            var either = new RegExp(markers.found.source + "|" + hidden.found.source);
+            // The "<!--" and the hidden marker that end the text of a comment.
+            var HIDDEN_END = new RegExp("<!--(" + hidden.found.source + ")$");
+            // The start and the end in the copy of the comment with the text "text", or null. The first
+            // marker of the text is in the copy only one time. Before that marker, the text is the copy
+            // after a "<!--". A text that no "<!--" starts, for example of "<!x>", gives null. After
+            // the marker, the text is the copy up to "-->" or "--!>". A browser also ends a comment at the
+            // end of the content, after the text or after "-", "--" or "--!". Then open is true.
+            // With closed, the text holds the end of the comment, and no "-->" comes after it.
+            var comment_in = function(copy, text, closed){
+                var k = text.search(markers.found), before = text.slice(0, k), after = text.slice(k);
+                var at = copy.indexOf(after.match(markers.found)[0]), start = -1;
+                for(var s = at < 4 ? -1 : copy.lastIndexOf("<!--", at - 4); s >= 0; s = s > 0 ? copy.lastIndexOf("<!--", s - 1) : -1){
+                    if(as_read(copy.slice(s + 4, at)) === before){ start = s; break; }
+                }
+                if(start === -1) return null;
+                // A CR and a LF in the copy are one LF in the text.
+                for(var end = at + after.length, last = end + after.split("\n").length - 1; end <= last; end++){
+                    if(as_read(copy.slice(at, end)) !== after) continue;
+                    if(closed) return {start: start, end: end, open: false};
+                    var closing = copy.slice(end).match(/^(?:--!?>|--!?$|-?$)/);
+                    if(closing) return {start: start, end: end + closing[0].length, open: closing[0].slice(-1) !== ">"};
+                }
+                return null;
+            };
+            // The start in the part of the comment that a browser starts in the part and that the part
+            // does not close, or -1. before gives the copy before the part, with each match as it was
+            // written. A browser starts no comment at a "<!--" in a tag or in the text from "<?" to
+            // the next ">", for example. When the last "<!--" of the part has an end after it, the
+            // part closes each comment. Otherwise DOMParser reads that copy and the part, with the
+            // marker after them. A browser ends a comment that nothing closes at the end of the text.
+            // Thus that comment ends with the marker, and its text gives its start in the part.
+            //
+            // The text of a protect comment in the part ends a comment too. For that read,
+            // with_ends writes each hidden comment of the part as a comment.
+            var open_comment = function(before, part, marker, with_ends){
+                var last = part.lastIndexOf("<!--");
+                if(last === -1 || COMMENT_END.test(part.slice(last + 4))) return -1;
+                var texts = browser_comments(before() + with_ends(part) + marker);
+                for(var i = part.indexOf("<!--"); i !== -1; i = part.indexOf("<!--", i + 4)){
+                    if(texts.indexOf(as_read(part.slice(i + 4)) + marker) !== -1) return i;
+                }
+                return -1;
+            };
+            // A marker with the text around it that can be a part of a "<!--" or the end of an empty
+            // comment. Before the marker, that is "<", "<!" or "<!-". After it, that is at most four
+            // "!" and "-" characters, and a ">".
+            var marker_and_edges = new RegExp("(<(?:!-?)?)?" + markers.found.source + "([!-]{0,4}>?)", "g");
+            // The rest of a "<!--" when the part ends with its first characters and the text after the
+            // part starts with that rest, or "".
+            var comment_start_rest = function(part, after){
+                for(var n = 3; n > 0; n--){
+                    if(part.slice(-n) === "<!--".slice(0, n) && after.indexOf("<!--".slice(n)) === 0) return "<!--".slice(n);
+                }
+                return "";
+            };
+            // The markup that a browser leaves open at the end of the text, or null. text gives
+            // the text of that markup. With comment, the markup is a comment, which ends at a
+            // "-->". Other markup ends at the next ">": a comment with no "<!--", for example
+            // from "<!x", and a processing instruction.
+            //
+            // DOMParser reads the text with the marker and a ">" after it. That ">" does not end
+            // a comment, so the text of an open comment ends with both. It ends the other
+            // markup, whose text then ends with the marker. A browser drops a processing
+            // instruction that nothing ends, so the read needs that ">".
+            //
+            // A browser starts such markup only at "<!", "<?" or "</". Nothing is open when a ">"
+            // comes after the last of them, and an end of a comment comes after the last "<!--".
+            // Then DOMParser does not read the text, which saves one read for each match.
+            var open_markup = function(text, marker){
+                var last = text.lastIndexOf("<!--"), start = Math.max(text.lastIndexOf("<!"), text.lastIndexOf("<?"), text.lastIndexOf("</"));
+                if(start === -1 || (text.indexOf(">", start) !== -1 && (last === -1 || COMMENT_END.test(text.slice(last + 4))))) return null;
+                var texts = browser_comments(text + marker + ">", true), end = marker + ">";
+                for(var i = 0; i < texts.length; i++){
+                    if(texts[i].slice(-end.length) === end) return {text: texts[i].slice(0, -end.length), comment: true};
+                    if(texts[i].slice(-marker.length) === marker) return {text: texts[i].slice(0, -marker.length), comment: false};
+                }
+                return null;
+            };
+            // Whether a browser reads markup after the text: DOMParser reads a comment that starts
+            // there. It reads none in a tag, in a comment or in raw text.
+            var markup_read_after = function(text, marker){ return browser_comments(text + "<!--" + marker).indexOf(marker) !== -1; };
+            // A read of DOMParser costs the length of its text, and each read here asks about the end of
+            // a text. Thus a read takes only the text after a safe place. A browser reads markup at
+            // that place, in HTML elements of the body. It then reads the comments and the other markup
+            // after that place as it reads them at the start of a text. A frameset and a select element
+            // change that read, so content with one of them has no safe place.
+            //
+            // WINDOW gives the length of the text after which the listener looks for the next safe place.
+            var WINDOW = 4096, HTML_ELEMENT = "http://www.w3.org/1999/xhtml", NO_SAFE_PLACE = /<(?:frameset|select)/i;
+            var safe_after = function(text, marker){
+                var read = new DOMParser().parseFromString(text + "<!--" + marker + "-->", "text/html");
+                var comments = read.createTreeWalker(read, NodeFilter.SHOW_COMMENT), node = null;
+                while(comments.nextNode()) if(comments.currentNode.data === marker) node = comments.currentNode.parentNode;
+                while(node && node !== read.body && node.namespaceURI === HTML_ELEMENT) node = node.parentNode;
+                return !!node && node === read.body;
+            };
+            // A text that grows, for the reads of DOMParser. text gives it from its last safe place.
+            // The search for that place reads the text that as_read_by writes. It starts at the last
+            // ">" of the text. After a search, the next search waits for WINDOW more characters,
+            // and for a quarter more of a long text. Thus the searches of a text with no safe place
+            // read a few times its length, not the square of it.
+            //
+            // tag_can_be_open makes the first test of open_tag for that text with more text after
+            // it. Content with no safe place gives a long text, so the test reads each part of the
+            // text one time only. tail gives the text after the last ">". unread gives the text
+            // before that ">" that the test did not read. END_IN_QUOTES can match only from a start
+            // in the text that it did not read. After an earlier start, a ">" outside a quoted
+            // value came first.
+            var read_text = function(windows, as_read_by, marker){
+                var text = "", next = WINDOW, tail = "", unread = "", quoted = false;
+                var reader = {
+                    add: function(more){
+                        var end = more.lastIndexOf(">") + 1;
+                        text += more;
+                        if(end) unread += tail + more.slice(0, end);
+                        tail = end ? more.slice(end) : tail + more;
+                    },
+                    text: function(){
+                        if(!windows || text.length < next) return text;
+                        for(var cut = text.lastIndexOf(">") + 1, tries = 0; cut && tries < 3; cut = text.lastIndexOf(">", cut - 2) + 1, tries++){
+                            if(!safe_after(as_read_by(text.slice(0, cut)), marker)) continue;
+                            text = text.slice(cut);
+                            var end = text.lastIndexOf(">") + 1;
+                            unread = text.slice(0, end);
+                            tail = text.slice(end);
+                            quoted = false;
+                            break;
+                        }
+                        next = text.length + Math.max(WINDOW, text.length >> 2);
+                        return text;
+                    },
+                    tag_can_be_open: function(more){
+                        reader.text();
+                        var end = more.lastIndexOf(">") + 1;
+                        if(TAG_START.test(end ? more.slice(end) : tail + more)) return true;
+                        quoted = quoted || (unread !== "" && END_IN_QUOTES.test(unread));
+                        unread = "";
+                        return quoted || (end > 0 && END_IN_QUOTES.test(tail + more.slice(0, end)));
+                    }
+                };
+                return reader;
+            };
+            // The place in the text after the end tag or the doctype that starts the text, or -1 when
+            // the text does not end that markup. A doctype ends at the first ">". An end tag ends at
+            // the first ">" that is in no quoted attribute value. A quote starts such a value only
+            // after the "=" of an attribute, as the HTML standard says. A start tag ends as an end
+            // tag does.
+            //
+            // state gives the place in the end tag: the tag name (T), before an attribute name (B), an
+            // attribute name (A), after an attribute name (F), before an attribute value (V), or an
+            // unquoted attribute value (U).
+            //
+            // tag_walk reads a tag up to the place upto. It gives the place after the ">" that ends the tag
+            // before that place, or -1, and whether that place is in a quoted attribute value.
+            var tag_walk = function(text, upto){
+                var state = "T", quote = "";
+                for(var i = text.charAt(1) === "/" ? 2 : 1; i < upto; i++){
+                    var character = text.charAt(i);
+                    if(quote){
+                        if(character !== quote) continue;
+                        quote = "";
+                        state = "B";
+                        continue;
+                    }
+                    if(character === ">") return [i + 1, false];
+                    var space = /[\t\n\f\r ]/.test(character);
+                    if(state === "V"){
+                        if(character === "\"" || character === "'") quote = character;
+                        else if(!space) state = "U";
+                    } else if(state === "U"){
+                        if(space) state = "B";
+                    } else if(character === "/") state = "B";
+                    else if(space) state = state === "A" || state === "F" ? "F" : "B";
+                    else if(character === "=" && (state === "A" || state === "F")) state = "V";
+                    else if(state !== "T") state = "A";
+                }
+                return [-1, quote !== ""];
+            };
+            var markup_end = function(text){
+                return text.charAt(1) === "!" ? text.indexOf(">") + 1 || -1 : tag_walk(text, text.length)[0];
+            };
+            var in_quoted_value = function(text, place){ return tag_walk(text, place)[1]; };
+            // The places of a text where an end tag with a name or a doctype can start.
+            var tag_starts = function(text){
+                var places = [];
+                text.replace(/<\/[a-z]|<!doctype/gi, function(start, at){
+                    places.push(at);
+                    return start;
+                });
+                return places;
+            };
+            // The end tag or the doctype that a browser leaves open at the end of the text: its number
+            // in tag_starts, or -1. A browser makes no node of them, so open_markup gives null there.
+            // An end tag is open there only with text after its name. A browser reads a "<!--" in
+            // that markup as text of the markup.
+            //
+            // The text after the start of that markup does not end it, and a browser reads markup at
+            // that start. It reads none there when the text before leaves other markup open.
+            //
+            // A text can leave such markup open in two cases only: the markup starts after the last ">"
+            // of the text, or a quoted attribute value of an end tag holds a ">". The first line tests
+            // both, because the search of each start costs much more for a long text. With tested,
+            // the caller made that test.
+            var TAG_START = /<\/[a-z]|<!doctype/i, END_IN_QUOTES = /<\/[a-z][^>]*=[\t\n\f\r ]*(?:"[^"]*>|'[^']*>)/i;
+            var open_tag = function(text, marker, tested){
+                var after_last_end = tested ? 0 : text.lastIndexOf(">") + 1;
+                if(!tested && !TAG_START.test(text.slice(after_last_end)) && !END_IN_QUOTES.test(text.slice(0, after_last_end))) return -1;
+                var starts = tag_starts(text);
+                for(var i = 0; i < starts.length; i++){
+                    if(markup_end(text.slice(starts[i])) === -1 && markup_read_after(text.slice(0, starts[i]), marker)) return i;
+                }
+                return -1;
+            };
+            // The first "<!", "<?" or "</" of a text after its last ">": "<!--" for the start of a
+            // comment, MARKUP for another start, and "" for none. Markup other than a comment ends
+            // at the next ">". Thus such markup can be open at the end of the text only with MARKUP.
+            // After a "<!--", a comment is open there, and no other markup starts in a comment.
+            //
+            // The answer can also be the "<", the "<!" or the "<!-" that ends the text: the text
+            // after it decides. state gives the answer for the text before. Thus each call reads
+            // only the new text.
+            var MARKUP = "markup";
+            var start_after_end = function(state, text){
+                var end = text.lastIndexOf(">");
+                if(end !== -1){
+                    state = "";
+                    text = text.slice(end + 1);
+                }
+                if(state === "<!--" || state === MARKUP) return state;
+                var tail = state + text, at = tail.search(/<[!?\/]/);
+                if(at === -1) return tail.slice(-1) === "<" ? "<" : "";
+                var start = tail.substr(at, 4);
+                return "<!--".indexOf(start) === 0 ? start : MARKUP;
+            };
+            // A "<!--" after a "<!", a "<?" or a "</", with no ">" between them. A browser can read
+            // that "<!--" as text of the markup that starts there.
+            var COMMENT_START_IN_MARKUP = /<[!?\/][^>]*<!--/;
+            // A "<!--" after an end tag that has the quote of an attribute value before its first ">".
+            // A ">" in that value does not end the end tag, so a browser can read that "<!--" as text
+            // of the end tag.
+            var COMMENT_START_AFTER_QUOTE = /<\/[a-z][^>]*=[\t\n\f\r ]*["'][\s\S]*<!--/i;
+            // A processing instruction at the start of a text, as the parser of the editor reads it.
+            var INSTRUCTION_OF_EDITOR = /^<\?[^\s\/<>]+[\s\S]*?[?\/]>/;
+            // A CDATA section at the start of a text, as the parser of the editor reads it.
+            var CDATA_OF_EDITOR = /^<!\[CDATA\[[\s\S]*?\]\]>/;
+            // The start tag of an element with raw text, at the start of a text. A browser reads the content
+            // after that tag as text, up to the end tag of the element. A plaintext element has no end tag.
+            var RAW_TEXT_TAG = /^<(script|style|textarea|title|xmp|iframe|noembed|noframes)[\t\n\f\r \/>]/i;
+            // The start tag of a plaintext element. A browser reads all the content after it as text.
+            var PLAINTEXT_TAG = /^<plaintext[\t\n\f\r \/>]/i;
+            // The comment that a browser leaves open at the end of the text, or null. DOMParser reads
+            // the text with only the marker after it. Thus a comment with no "<!--" is a comment here
+            // too, and a processing instruction is none: a browser drops one that nothing ends.
+            var open_at_end = function(text, marker){
+                var texts = browser_comments(text + marker);
+                for(var i = 0; i < texts.length; i++){
+                    if(texts[i].slice(-marker.length) === marker) return {text: texts[i].slice(0, -marker.length), comment: true};
+                }
+                return null;
+            };
+            // The "!" and "-" characters at the end of the part, or "". Those characters count only
+            // when the text after the part goes on to a ">", as in the end of a comment.
+            // The part can hold the end of a comment that is open before it.
+            var COMMENT_END_IN_PART = /^-?!?>|--!?>/;
+            var comment_end_start = function(part, after){
+                return /^[!-]*>/.test(after) ? /[!-]*$/.exec(part)[0] : "";
+            };
+            // The protected parts of each write of one task. insertContent writes two times in one
+            // task: the editor reads the first write, and then writes its markup, with each protected
+            // part. A pattern can have its first match there, for example after the editor adds the
+            // quotation marks of an attribute, and that match can hold a protected part.
+            // Markup that nothing ends goes on to the end of the content, and its part can have no end.
+            // The editor then writes the closing tags of its open elements after that part. A browser
+            // reads those tags as text of the open markup, so the next save reads other content. For
+            // this reason, a read removes the closing tags after such a part. open_texts gives the text
+            // of the last such parts as it was written. The listener is added at init, so that it runs
+            // after the listeners that give other text back, for example a page break separator.
+            var open_texts = [], CLOSING_TAGS = /^(?:\s*<\/[A-Za-z][^<>]*>)*\s*$/;
+            editor.on("init", function(){
+                editor.on("GetContent", function(e){
+                    if(typeof e.content !== "string" || e.format !== "html") return;
+                    tinymce.each(open_texts, function(text){
+                        var at = e.content.lastIndexOf(text);
+                        if(at !== -1 && CLOSING_TAGS.test(e.content.slice(at + text.length))) e.content = e.content.slice(0, at + text.length);
+                    });
+                });
+            });
+            // A start tag that the editor does not read can be the tag of an element that the editor
+            // keeps. The editor then gets a start tag of that element with the attribute
+            // data-mce-kept-tag, and the end tag of the content ends that element. A read writes the tag
+            // as it was written in the place of that start tag, and the end tag with the name as it was
+            // written. It writes no end tag for an element that the content does not end, when nothing
+            // follows that element in the editor. kept_tags gives the tag, the name and whether the
+            // content ends the element, for each value of the attribute. The value
+            // starts with random letters, so that an element from another editor gets no tag of this
+            // editor.
+            var kept_tags = Object.create(null), tag_ids = Object.create(null), tag_count = 0, tags_read = null;
+            var tag_prefix = Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "t";
+            var tag_id = function(text, name, closed, tag_at, masked, matches){
+                var key = (closed ? "1" : "0") + tag_at + " " + text + " " + masked;
+                if(tag_ids[key] === undefined){
+                    tag_ids[key] = tag_prefix + tag_count++;
+                    kept_tags[tag_ids[key]] = {text: text, name: name, closed: closed, tag_at: tag_at, masked: masked, matches: matches, read: null};
+                }
+                return tag_ids[key];
+            };
+            // The editor gives no content when its body holds only one empty paragraph. An element of a
+            // kept tag can be that paragraph: the read then gives the tag and its end tag.
+            editor.on("GetContent", function(e){
+                var body = e.settle_body || editor.getBody(), only = e.content === "" && e.format === "html" && body.children.length === 1 && body.firstElementChild;
+                var tag = only && !only.children.length && !/\S/.test(only.textContent) && kept_tags[only.getAttribute("data-mce-kept-tag")];
+                if(tag) e.content = tag.text + "</" + tag.name + ">";
+            });
+            // The editor can change the element of a kept tag: an attribute, for example the address of a
+            // link, or the name, for example at a change of the block format. The check before a write
+            // gives the name and the attributes that a read gives for the element as it was written:
+            // read_of gives them, and kept_tags keeps them. A read compares them with the element of the
+            // editor, and writes each difference into the tag as it was written. The matches and the
+            // other attributes of the tag stay as they were written. An attribute of the editor is not
+            // compared.
+            var read_of = function(node){
+                var read = {name: node.name, attributes: Object.create(null)};
+                tinymce.each(node.attributes || [], function(attribute){
+                    if(/^data-mce-/.test(attribute.name)) return;
+                    // A comment of the protect setting in a value counts as its match.
+                    var value = String(attribute.value === undefined ? "" : attribute.value).replace(PROTECTED, function(comment, part){ return unescape(part); });
+                    // protected_parts_kept can write a token in the place of a match before this filter runs.
+                    read.attributes[attribute.name] = value_tokens.get(editor) ? value_tokens.get(editor)(value) : value;
+                });
+                return read;
+            };
+            // The attributes of a start tag as a browser reads them: the place after the name of the tag,
+            // and the name, the start, the end and the place of the value of each attribute.
+            var tag_attributes = function(text){
+                var at = /^<[^\t\n\f\r \/>]*/.exec(text)[0].length, read = {name_end: at, spans: []};
+                while(at < text.length){
+                    at += /^[\t\n\f\r \/]*/.exec(text.slice(at))[0].length;
+                    if(at >= text.length || text.charAt(at) === ">") break;
+                    var span = {start: at, value: null};
+                    at += /^=?[^\t\n\f\r \/>=]*/.exec(text.slice(at))[0].length;
+                    span.name = text.slice(span.start, at).toLowerCase();
+                    var equals = /^[\t\n\f\r ]*=[\t\n\f\r ]*/.exec(text.slice(at));
+                    if(equals){
+                        at += equals[0].length;
+                        var quote = text.charAt(at), close = quote === "\"" || quote === "'" ? text.indexOf(quote, at + 1) : -1;
+                        var value_end = close !== -1 ? close + 1 : at + /^[^\t\n\f\r >]*/.exec(text.slice(at))[0].length;
+                        span.value = [at, value_end];
+                        at = value_end;
+                    }
+                    span.end = at;
+                    read.spans.push(span);
+                }
+                return read;
+            };
+            // The text of a kept tag with the changes of the editor, or null when the editor changed
+            // nothing. now gives the name and the attributes of the element at this read. A changed
+            // value takes the place of the value of the first attribute of that name in the tag. A new
+            // attribute goes after the last attribute of the tag.
+            var changed_tag = function(tag, now){
+                // A match in the tag can hold a ">" or a quote. Thus the search reads the tag with letters in
+                // the place of each match, as kept_tags gives it.
+                var written = tag.text.slice(tag.tag_at), read = tag_attributes(tag.masked.length === written.length ? tag.masked : written);
+                var was = tag.read, edits = [], added = "", names = Object.create(null), name;
+                var encode = tinymce.html.Entities.getEncodeFunc(editor.settings.entity_encoding || "named", editor.settings.entities);
+                // A changed value with the matches that the tag had in that attribute. A match that the new
+                // value still holds stays as it was written. The value gets the quotation mark that no such
+                // match holds. A match stays as it was written, also when it holds the mark of the value.
+                var value_text = function(held, value){
+                    var pieces = [], from = 0, double = false, single = false;
+                    for(var h = 0; h < held.length; h++){
+                        var found = held[h] ? value.indexOf(held[h], from) : -1;
+                        if(found === -1) continue;
+                        pieces.push(value.slice(from, found), held[h]);
+                        double = double || held[h].indexOf("\"") !== -1;
+                        single = single || held[h].indexOf("'") !== -1;
+                        from = found + held[h].length;
+                    }
+                    pieces.push(value.slice(from));
+                    var quote = double && !single ? "'" : "\"", text = "";
+                    for(var p = 0; p < pieces.length; p++){
+                        var piece = p % 2 ? pieces[p] : encode(pieces[p], true);
+                        text += quote === "'" ? piece.replace(/'/g, "&#39;") : piece;
+                    }
+                    return quote + text + quote;
+                };
+                for(name in was.attributes) names[name] = true;
+                for(name in now.attributes) names[name] = true;
+                for(name in names){
+                    var value = now.attributes[name], span = null;
+                    if(value === was.attributes[name]) continue;
+                    for(var s = 0; s < read.spans.length && !span; s++) if(read.spans[s].name === name) span = read.spans[s];
+                    var text = value === undefined ? "" : value_text((tag.matches && tag.matches[name]) || [], value);
+                    if(value === undefined){
+                        if(span) edits.push([span.start - /[\t\n\f\r ]*$/.exec(written.slice(0, span.start))[0].length, span.end, ""]);
+                    } else if(!span) added += " " + name + "=" + text;
+                    else if(span.value) edits.push([span.value[0], span.value[1], text]);
+                    else edits.push([span.end, span.end, "=" + text]);
+                }
+                var last = read.spans.length ? read.spans[read.spans.length - 1].end : read.name_end;
+                if(added) edits.push([last, last, added]);
+                if(now.name !== was.name) edits.push([1, read.name_end, now.name]);
+                if(!edits.length) return null;
+                edits.sort(function(a, b){ return b[0] - a[0] || b[1] - a[1]; });
+                tinymce.each(edits, function(edit){ written = written.slice(0, edit[0]) + edit[2] + written.slice(edit[1]); });
+                return tag.text.slice(0, tag.tag_at) + written;
+            };
+            editor.on("PreInit", function(){
+                editor.serializer.addAttributeFilter("data-mce-kept-tag", function(nodes){
+                    for(var n = 0; n < nodes.length; n++){
+                        var node = nodes[n], value = node.attr("data-mce-kept-tag"), tag = kept_tags[value];
+                        node.attr("data-mce-kept-tag", null);
+                        // The check before a write counts the elements that a read gives.
+                        // It also gives the text of the node before each element.
+                        if(tags_read){
+                            tags_read[value] = (tags_read[value] || 0) + 1;
+                            if(node.prev && typeof node.prev.value === "string") tags_read["prev " + value] = (tags_read["prev " + value] || "") + node.prev.value;
+                            if(!tags_read["tag " + value]) tags_read["tag " + value] = read_of(node);
+                        }
+                        if(tag === undefined || tags_read) continue;
+                        var start = new tinymce.html.Node("#text", 3), end = new tinymce.html.Node("#text", 3);
+                        start.raw = end.raw = true;
+                        var now = read_of(node);
+                        start.value = (tag.read && changed_tag(tag, now)) || tag.text;
+                        end.value = "</" + (tag.read && tag.read.name !== now.name ? now.name : tag.name) + ">";
+                        node.parent.insert(start, node, true);
+                        if(!editor.schema.getShortEndedElements()[node.name] && (tag.closed || node.next)) node.parent.insert(end, node, false);
+                        node.unwrap();
+                    }
+                });
+            });
+            var task_parts = null;
+            var kept_written = function(e){
+                if(typeof e.content !== "string") return false;
+                if(!task_parts){
+                    task_parts = [];
+                    Promise.resolve().then(function(){ task_parts = null; });
+                }
+                // The event gives matches_protected_once the protected parts of this task. Thus that
+                // listener can tell them from the text of a protect comment in the content.
+                var kept_parts = e.kept_parts = task_parts;
+                var parts = [], protect_comments = [];
+                var as_written = function(text){ return hidden.as_written(markers.as_written(text, parts), protect_comments); };
+                // A text with each hidden comment as a comment of its marker, for DOMParser. Thus such
+                // a comment ends a comment that holds it, as its "-->" does in the content. The form
+                // with "&lt;" is text for a browser, and stays a marker. ends_comment gives the
+                // markers that are a comment there.
+                var ends_comment = Object.create(null);
+                var with_comment_ends = function(text){
+                    return hidden.as_written(text, protect_comments, function(comment, marker){
+                        if(comment.indexOf("<!--") !== 0) return marker;
+                        ends_comment[marker] = true;
+                        return "<!--" + marker + "-->";
+                    });
+                };
+                // The copy marks each match, also each match after the first of a string or of a pattern
+                // without the "g" flag. Otherwise matches_protected_once skips the first match in a kept
+                // comment, and writes the next match in a comment that this listener did not keep.
+                // The search reads one character in the place of a hidden comment, as
+                // matches_protected_once does.
+                var hidden_copy = hidden.marked(e.content, [PROTECTED_COMMENT], protect_comments);
+                var copy = markers.marked(hidden_copy, patterns, parts, [hidden], true);
+                if(!parts.length) return;
+                // A match can start with the end of a tag, or end with the start of a tag. Those
+                // characters stay in the copy, as in matches_protected_once. Thus DOMParser reads
+                // that tag, and a comment after it.
+                var given = Object.create(null), any_given = false;
+                copy = tag_ends_given_back(editor, markers, sentinels, copy, parts, function(text){
+                    return hidden.as_written(text, protect_comments);
+                }, given);
+                for(var given_marker in given) any_given = true;
+                // A match can hold a "<!--" that the match does not close. A browser can start a comment
+                // there, and that comment ends after the match. In the copy, the marker hides that "<!--".
+                // For this reason, the copy writes such a match as the marker of its head, the "<!--" and
+                // the marker of its tail. heads gives the marker of the head for the marker of the tail.
+                // A match can also end with the first characters of a "<!--". The copy then writes the
+                // whole "<!--" after the marker of the head, and the tail is empty.
+                // A match can also start with the last characters of a "<!--". When a browser starts a
+                // comment there, the text of the match starts with that "<!--".
+                // The copy cannot show a comment that the match closes, or an empty comment. There the
+                // text with the comment gets one marker, and that marker is a protected part. whole
+                // lists those markers.
+                var heads = Object.create(null), whole = [], inner = Object.create(null);
+                // from and to give the comment in the text. Without to, the comment ends the text.
+                var as_whole = function(text, from, to){
+                    var marker = markers.marker_for(parts, text);
+                    whole.push(marker);
+                    inner[marker] = [from, to === undefined ? text.length : to];
+                    return marker;
+                };
+                // Two matches can share a "<!--": the first match ends with its first characters, and
+                // the match after it starts with the rest. The first match then writes the whole "<!--".
+                // taken gives the number of characters that it took from the match after it.
+                //
+                // A match can also hold only a part of the end of a comment, "-->" or "--!>". When the
+                // match ends with the first characters of that end, the copy writes those characters
+                // after the marker, and DOMParser reads the end.
+                //
+                // A comment can also end in a match: the match holds the end, or starts with its last
+                // characters. The copy then writes the match up to that end before the marker. The
+                // protected part of that comment then goes on to the end of the match. ends lists
+                // those matches.
+                var taken = Object.create(null), ends = [];
+                // A "<!--" in a match starts a comment only when the content after the match ends
+                // that comment. A match must hold no character of that end, and no "<" of the
+                // content can come before it. Otherwise the match is code for the editor, and the
+                // listener reads no comment there. code gives the place
+                // of that "<!--" in the part of a marker. as_code writes such a part with a space in
+                // the place of the "<", so that DOMParser starts no comment there. masked hides a
+                // part, so that only the characters of the content show.
+                var code = Object.create(null), has_code = false;
+                var as_code = function(part, marker){
+                    return code[marker] === undefined ? part : part.slice(0, code[marker]) + " " + part.slice(code[marker] + 1);
+                };
+                var masked = function(part){ return part.replace(/[\s\S]/g, String.fromCharCode(1)); };
+                // A text of the copy with each match and each hidden comment as it was written. A
+                // "<!--" that is code in a match starts no comment there.
+                var as_code_written = function(text){ return hidden.as_written(markers.as_written(text, parts, as_code), protect_comments); };
+                // The copy before a place, as it was written. The places come in their order, so
+                // each call writes only the copy after the place of the call before.
+                //
+                // The content can hold the text of a protect comment in a comment, for example
+                // after a save that broke that comment. The "-->" of that text ends the comment.
+                // A hidden comment as a marker hides that end from DOMParser, and the comment
+                // stays open.
+                //
+                // written_tail says whether markup other than a comment can be open at the end of
+                // that copy, as in start_after_end.
+                //
+                // DOMParser reads that copy from its last safe place.
+                var windows = !NO_SAFE_PLACE.test(e.content), probe = sentinels.marker_for([], "");
+                var written_to = 0, written_copy = read_text(windows, function(text){ return text; }, probe), written_tail = "";
+                var copy_before = function(at){
+                    var text = as_code_written(copy.slice(written_to, at));
+                    written_copy.add(text);
+                    written_tail = start_after_end(written_tail, text);
+                    written_to = at;
+                };
+                // The copy before a place, as this step writes it, from its last safe place.
+                var shown_to = 0, shown_copy = read_text(windows, with_comment_ends, probe);
+                copy = copy.replace(marker_and_edges, function(found, first, letters, after, at){
+                    first = first || "";
+                    shown_copy.add(copy.slice(shown_to, at));
+                    shown_to = at + found.length;
+                    var marker = found.slice(first.length, found.length - after.length), part = markers.as_written(marker, parts);
+                    // The marker of the copy and the length of its part. The steps below can cut the part.
+                    var own = marker, own_length = part.length;
+                    // The text of the content between the copy before the match and the part.
+                    var skipped = part.slice(0, taken[marker] || 0);
+                    if(skipped){
+                        part = part.slice(skipped.length);
+                        marker = markers.marker_for(parts, part);
+                    }
+                    var before = function(){
+                        copy_before(at);
+                        return written_copy.text() + hidden.as_written(skipped, protect_comments);
+                    };
+                    // The marker right after the text, and the text of the content after the part.
+                    var follower = after.slice(-1) === ">" ? null : markers.at_start(copy.slice(at + found.length));
+                    var follower_text = follower ? markers.as_written(follower, parts) : "", ahead = after + follower_text;
+                    var joined = first !== "" && first + part.slice(0, 4 - first.length) === "<!--" &&
+                        browser_comments(before() + "<!--" + marker).indexOf(marker) !== -1;
+                    // The end in the part of a comment that a browser leaves open before the part.
+                    // closing is the part up to that end. The end is a "-->" or a "--!>" in the
+                    // part, or its last characters at the start of the part. A comment with no text
+                    // also ends at a ">" or a "->" at the start of the part. The first place after
+                    // which DOMParser reads the marker outside a comment is the end.
+                    //
+                    // A hidden comment in the part is text of the match, and its "-->" ends that
+                    // comment too. hidden_ends gives the place after each such comment.
+                    //
+                    // Other markup can be open before the part: a comment with no "<!--", or a
+                    // processing instruction. It ends at a ">" of the part, also with no "--"
+                    // before it.
+                    //
+                    // An earlier match can hide the start of that markup. The copy then shows no
+                    // such markup, and DOMParser reads the text of the part up to that ">" as
+                    // content. Then only a comment counts, with or without a "<!--", and only an
+                    // end of a comment ends it.
+                    var hidden_ends = [];
+                    part.replace(hidden.found, function(in_part, letters, place){
+                        if(with_comment_ends(in_part) !== in_part) hidden_ends.push(place + in_part.length);
+                        return in_part;
+                    });
+                    // The part can end other markup only when it has a ">", and when that markup can
+                    // be open before it. The test of written_tail saves a read of the whole copy for
+                    // each match with a ">".
+                    var can_end = hidden_ends.length || COMMENT_END_IN_PART.test(part);
+                    if(!can_end && !joined && part.indexOf(">") !== -1){
+                        copy_before(at);
+                        var start_there = start_after_end(written_tail, hidden.as_written(skipped, protect_comments) + first);
+                        can_end = start_there === MARKUP || start_there === "<!" || start_there === "<!-";
+                    }
+                    var open = joined || !can_end ? null : open_markup(before() + first, marker), closing = null;
+                    if(open && !open.comment){
+                        var in_copy = open_markup(with_comment_ends(shown_copy.text()) + first, marker);
+                        if(!in_copy || in_copy.comment) open = hidden_ends.length || COMMENT_END_IN_PART.test(part) ? open_at_end(before() + first, marker) : null;
+                    }
+                    // An end tag or a doctype can be open before the part too, with no node. A ">" in a
+                    // quoted attribute value does not end an end tag, so the test of written_tail does
+                    // not count here. The copy must show that markup, as above. tag gives the length of
+                    // the copy from the start of that markup to the part.
+                    //
+                    // written_copy makes the first test of open_tag, so that a match with a ">" does not
+                    // read the whole copy before it.
+                    var tag = 0;
+                    var tag_can_be_open = function(){
+                        copy_before(at);
+                        return written_copy.tag_can_be_open(hidden.as_written(skipped, protect_comments) + first);
+                    };
+                    if(!open && !joined && (hidden_ends.length || /<!--|>/.test(part)) && tag_can_be_open() && open_tag(before() + first, marker, true) !== -1){
+                        var shown = shown_copy.text() + first, tag_number = open_tag(with_comment_ends(shown), marker);
+                        if(tag_number !== -1){
+                            tag = shown.length - tag_starts(shown)[tag_number];
+                            open = {text: null, comment: false};
+                        }
+                    }
+                    if(open){
+                        var places = hidden_ends, at_start = open.comment && /^-?!?>/.exec(part), later = open.comment ? /--!?>/g : />/g, place;
+                        if(at_start) places.push(at_start[0].length);
+                        while((place = later.exec(part))) places.push(place.index + place[0].length);
+                        places.sort(function(a, b){ return a - b; });
+                        for(var p = 0; p < places.length && closing === null; p++){
+                            // An end tag or a doctype ends where a browser reads markup again.
+                            var up_to = part.slice(0, places[p]), read = before() + first + with_comment_ends(up_to);
+                            if(tag ? markup_read_after(read, marker) : browser_comments(read + marker + ">", true).join("").indexOf(marker) === -1) closing = up_to;
+                        }
+                    }
+                    var out = "";
+                    if(closing !== null){
+                        out = first + closing;
+                        skipped += out;
+                        first = "";
+                        part = part.slice(closing.length);
+                        marker = markers.marker_for(parts, part);
+                    }
+                    // The text that takes the place of the part, and the text after it.
+                    var written = (function(){
+                        // left stays in the copy before the markers.
+                        var left = joined ? "" : first, text = joined ? first + part : part;
+                        var rest = comment_start_rest(part, ahead), shown;
+                        var start = open_comment(function(){ return before() + left; }, text + rest, marker, with_comment_ends);
+                        if(start === -1){
+                            if(joined){
+                                // The comment ends at its first end in the text: a "-->", or
+                                // the text of a protect comment.
+                                var closed = COMMENT_END.exec(text.slice(4)), to = closed ? 4 + closed.index + closed[0].length : text.length;
+                                if(hidden_ends.length) to = Math.min(to, first.length + hidden_ends[0]);
+                                return [as_whole(text, 0, to), after];
+                            }
+                            // A browser reads a "<!--" of the part as text of an end tag or of a doctype
+                            // that the part does not end. The editor reads that markup as text, and starts
+                            // a comment at that "<!--". Thus the copy shows that "<!--" between two markers,
+                            // and the rule for a "<!--" in markup keeps the whole markup.
+                            var in_tag = tag && closing === null ? part.indexOf("<!--") : -1;
+                            if(in_tag !== -1) return [left + markers.marker_for(parts, part.slice(0, in_tag)) + "<!--" + markers.marker_for(parts, part.slice(in_tag + 4)), after];
+                            shown = comment_end_start(part, ahead);
+                            return [left + (shown ? markers.marker_for(parts, part.slice(0, part.length - shown.length)) : marker) + shown, after];
+                        }
+                        // The "<!--" of the copy holds the rest only when the comment starts at the end of the text.
+                        var in_comment = text.slice(start + 4), used = start + 4 > text.length ? rest.length : 0, next = after.slice(used);
+                        // The rest can go on in the match after the text.
+                        var from_follower = Math.max(0, used - after.length);
+                        // A browser ends "<!-->" and "<!--->" at once.
+                        var end = in_comment.length < 2 && /^-?>/.exec(in_comment + next);
+                        if(end){
+                            used += end[0].length - in_comment.length;
+                            return [left + as_whole(text + after.slice(0, used), start), after.slice(used)];
+                        }
+                        // A later match can hold that end. The marker of the tail hides it from DOMParser,
+                        // so such a match stays one marker.
+                        // The search reads the copy after the match in steps, up to a ">" of the copy, until
+                        // it finds the first end of a comment. Thus each match does not write the whole
+                        // rest of the copy.
+                        var later, content_after, ended;
+                        for(var rest_from = at + found.length, step = 256; ; step *= 2){
+                            var cut = rest_from + step >= copy.length ? -1 : copy.indexOf(">", rest_from + step);
+                            later = cut === -1 ? copy.slice(rest_from) : copy.slice(rest_from, cut + 1);
+                            content_after = in_comment + next + markers.as_written(later, parts).slice(from_follower);
+                            ended = /--!?>/.exec(content_after);
+                            if(ended || cut === -1) break;
+                        }
+                        if(in_comment.length < 2 && /^-?>/.test(content_after)) return [first + marker, after];
+                        // The first end of the comment must be in the content after the match, with no
+                        // character in a match. No "<" of the content can come before that end. A kept
+                        // comment hides each tag in it from the editor, and the save then loses or adds
+                        // a closing tag. Without such an end, the match is code, and stays one marker.
+                        //
+                        // A "<!--" can start with the "<!" of the content, and end with the first
+                        // characters of the match. That comment starts in the content, so it needs no
+                        // such end. A "<" alone starts no markup, so there the match needs that end.
+                        //
+                        // The text of a protect comment in the content also ends the comment, as its
+                        // "-->" does. The copy has a hidden marker in the place of that text. That
+                        // text is no tag, so its "<" does not count. A match can hold that text
+                        // too. When that match comes before each other end, a match holds the end.
+                        var plain_after = masked(in_comment) + next + markers.as_written(later, parts, masked).slice(from_follower);
+                        var ends_it = ended && plain_after.slice(ended.index, ended.index + ended[0].length) === ended[0];
+                        var hidden_end = -1, in_match = false;
+                        content_after.slice(0, ended ? ended.index : content_after.length).replace(hidden.found, function(in_text, letters, place){
+                            if(hidden_end !== -1 || with_comment_ends(in_text) === in_text) return in_text;
+                            hidden_end = place;
+                            in_match = plain_after.slice(place, place + in_text.length) !== in_text;
+                            return in_text;
+                        });
+                        var end_at = in_match ? -1 : hidden_end !== -1 ? hidden_end : ends_it ? ended.index : -1;
+                        var from_content = joined && start === 0 && first.length > 1;
+                        if(!from_content && (end_at === -1 || plain_after.slice(0, end_at).indexOf("<") !== -1)){
+                            code[marker] = Math.max(start - (text.length - part.length), 0);
+                            code[own] = own_length - part.length + code[marker];
+                            has_code = true;
+                            return [first + marker, after];
+                        }
+                        shown = comment_end_start(in_comment, next + follower_text.slice(from_follower));
+                        var head = markers.marker_for(parts, text.slice(0, start)), tail = markers.marker_for(parts, in_comment.slice(0, in_comment.length - shown.length));
+                        heads[tail] = head;
+                        if(from_follower) taken[follower] = from_follower;
+                        return [left + head + "<!--" + tail + shown, next];
+                    })();
+                    if(closing !== null) ends.push({marker: markers.at_start(written[0]), text: open.comment ? open.text : null, length: closing.length, own: written[0].length, tag: tag});
+                    shown_copy.add(out + written[0] + written[1]);
+                    return out + written[0] + written[1];
+                });
+                // written_before gives the copy before a place as it was written, from the last safe place
+                // before it. safe_places gives those places of the copy in their order.
+                var safe_places = null;
+                var safe_before = function(place){
+                    if(!safe_places){
+                        safe_places = [0];
+                        for(var from = 0, next = windows ? copy.indexOf(">", WINDOW) : -1, tries = 0; next !== -1; next = copy.indexOf(">", next + (tries % 4 ? 1 : WINDOW))){
+                            if(!safe_after(as_code_written(copy.slice(from, next + 1)), probe)){
+                                tries++;
+                                continue;
+                            }
+                            tries = 0;
+                            from = next + 1;
+                            safe_places.push(from);
+                        }
+                    }
+                    var low = 0, high = safe_places.length - 1;
+                    while(low < high){
+                        var middle = (low + high + 1) >> 1;
+                        if(safe_places[middle] <= place) low = middle;
+                        else high = middle - 1;
+                    }
+                    return safe_places[low];
+                };
+                var written_before = function(place){ return as_code_written(copy.slice(safe_before(place), place)); };
+                // DOMParser reads the copy with each hidden comment as a comment of its marker.
+                //
+                // A match can hold the start of markup that a browser leaves open at the end of the
+                // match. That markup is a comment with no "<!--", or a processing instruction. The
+                // marker hides that start. DOMParser then reads the copy after it as content, and a
+                // "<!--" of that markup as the start of a comment.
+                //
+                // For this reason, a second read takes a copy with that start after the marker. Its
+                // comments count first: the first read can find a comment in that markup with the
+                // text of a later comment. A match can also hold only the "<" or the "</" of that
+                // start, so the test reads the two characters after the match too.
+                //
+                // A match can also hold the start of a tag: an end tag with a name, a doctype or a
+                // start tag. A browser makes no node of a tag that the text leaves open. Thus TAG
+                // tests the start, and DOMParser says whether a browser reads markup there.
+                //
+                // A later match can hold the ">" that ends that markup, with no ">" of the copy before
+                // it. That copy then has a ">" before the marker of that match. open_from gives the
+                // place in the copy after the match that left the markup open, or -1.
+                //
+                // One read of DOMParser says for each such start whether a browser reads markup there.
+                // For that read, the copy as it was written gets a probe of text before each start.
+                // The probe starts with U+E000, which is a part of no markup, so the read of the text
+                // around it does not change. A browser reads markup at a probe that is text of an
+                // element with no raw text. Thus the cost does not grow with each such match.
+                //
+                // holds gives the part of each marker, the two characters after it and the start that
+                // the second read shows, or null. For a start, it also gives the length of the text
+                // with the probes before the part. in_section says whether the last "<![CDATA[" before
+                // the probe has no "]]>" after it. states gives HTML or FOREIGN for a start where a
+                // browser reads markup. probe_places gives the place of each probe. as_text says whether
+                // the start is text for a browser. The Text node then holds a "<" and a letter, "!", "?"
+                // or "/" after the probe.
+                //
+                // A browser drops text in content with a frameset, and in a template after a col element.
+                // Content with a frameset, or with a template and a col element, gets no probe read.
+                // There a read of DOMParser from the last safe place tests the match, as it tests
+                // whether markup is open before the match.
+                //
+                // A probe in a CDATA section of an svg or a math element is text too, and so is the
+                // start after it. A browser reads no markup there, so the second read does not show that
+                // start. A start that begins with "<![" in such an element can start a section, and it
+                // gets the read of DOMParser.
+                //
+                // A browser can split a long text into more than one Text node. Thus read_probes reads
+                // the Text nodes that follow each other as one text.
+                var any_shown = false, open_from = -1, TAG = /^<(?:\/?[a-z]|!doctype)/i, MARK = String.fromCharCode(0xE000);
+                var RAW_TEXT = /^(?:script|style|textarea|title|xmp|iframe|noembed|noframes|plaintext)$/i, HTML = "html", FOREIGN = "foreign";
+                var holds = Object.create(null), probes = [], probed = "", probed_to = 0, states = Object.create(null);
+                var probe_places = Object.create(null), as_text = Object.create(null);
+                // Adds a piece to the text with the probes. last_start and last_comment give the last
+                // "<!", "<?" or "</" and the last "<!--" of that text. last_section and last_section_end
+                // give its last "<![CDATA[" and its last "]]>". The search reads only the piece and the
+                // eight characters before it.
+                var seen = "", last_start = -1, last_comment = -1, last_section = -1, last_section_end = -1;
+                var add = function(piece){
+                    var text = seen + piece, base = probed.length - seen.length;
+                    var start = Math.max(text.lastIndexOf("<!"), text.lastIndexOf("<?"), text.lastIndexOf("</")), comment = text.lastIndexOf("<!--");
+                    var section = text.lastIndexOf("<![CDATA["), section_end = text.lastIndexOf("]]>");
+                    if(start !== -1) last_start = base + start;
+                    if(comment !== -1) last_comment = base + comment;
+                    if(section !== -1) last_section = base + section;
+                    if(section_end !== -1) last_section_end = base + section_end;
+                    probed += piece;
+                    seen = text.slice(-8);
+                };
+                copy.replace(markers.found, function(marker, letters, at){
+                    var part = as_code_written(marker), tail = part.slice(part.lastIndexOf(">") + 1), start = tail.search(/<[!?\/a-z]/i);
+                    var next = copy.substr(at + marker.length, 2).split(">")[0], rest = copy.substr(at + marker.length, 3);
+                    var lone = start === -1 && tail.slice(-1) === "<" && /^[!?\/a-z]/i.test(next) && rest !== "!--";
+                    var held = holds[at] = {part: part, next: next, shown: lone ? "<" : start === -1 ? null : tail.slice(start)};
+                    if(held.shown === null) return marker;
+                    add(as_code_written(copy.slice(probed_to, at)));
+                    held.before = probed.length;
+                    held.start = last_start;
+                    held.comment = last_comment;
+                    add(part.slice(0, part.length - held.shown.length));
+                    held.in_section = last_section > last_section_end;
+                    var sentinel = sentinels.marker_for(probes, at);
+                    probe_places[sentinel] = at;
+                    add(MARK + sentinel + held.shown);
+                    probed_to = at + marker.length;
+                    return marker;
+                });
+                if(probes.length) probed += as_code_written(copy.slice(probed_to));
+                // Whether markup can be open before the part of a match, as the first test of open_markup
+                // says it for the text before that part.
+                var can_be_open_before = function(held){
+                    if(held.start === -1) return false;
+                    var close = probed.indexOf(">", held.start);
+                    return close === -1 || close >= held.before || (held.comment !== -1 && !COMMENT_END.test(probed.slice(held.comment + 4, held.before)));
+                };
+                var text_probes = probes.length > 0 && !/<frameset/i.test(probed) && !(/<template/i.test(probed) && /<col/i.test(probed));
+                var read_probes = function(node, element){
+                    for(var child = node.firstChild, data = ""; child; child = child.nextSibling){
+                        if(child.nodeType === 3 && element){
+                            data += child.data;
+                            if(child.nextSibling && child.nextSibling.nodeType === 3) continue;
+                            if(data.indexOf(MARK) !== -1){
+                                var state = element.namespaceURI !== HTML_ELEMENT ? FOREIGN : RAW_TEXT.test(element.nodeName) ? "" : HTML;
+                                data.replace(sentinels.found, function(sentinel, letters, from){
+                                    var place = probe_places[sentinel];
+                                    if(place === undefined) return sentinel;
+                                    states[place] = state;
+                                    as_text[place] = /^<[!?\/a-z]/i.test(data.substr(from + sentinel.length, 2));
+                                    return sentinel;
+                                });
+                            }
+                            data = "";
+                        }
+                        if(child.nodeName === "TEMPLATE" && child.content) read_probes(child.content, child);
+                        read_probes(child, child);
+                    }
+                };
+                if(text_probes) read_probes(new DOMParser().parseFromString(probed, "text/html"), null);
+                var with_starts = copy.replace(markers.found, function(marker, letters, at){
+                    var held = holds[at], part = held.part, next = held.next, shown = held.shown;
+                    var end = open_from !== -1 && copy.slice(open_from, at).indexOf(">") === -1 && part.indexOf(">") !== -1 ? ">" : "";
+                    if(end || (open_from !== -1 && copy.slice(open_from, at).indexOf(">") !== -1)) open_from = -1;
+                    if(shown === null) return end + marker;
+                    // Markup that is open before the part gives the marker alone. So does a start where a
+                    // browser reads no markup at the probe. Where it reads markup there, markup can be open
+                    // before the part only when a ">" of the part ends it. Thus only such a part gets the
+                    // read of DOMParser for that test. Without the probe read, each match gets it.
+                    var state = states[at], show;
+                    var open_test = !text_probes || (!!state && part.indexOf(">") !== -1);
+                    if(!end && open_test && can_be_open_before(held) && open_markup(written_before(at), probe)) return marker;
+                    var in_section = state === FOREIGN && /^<!\[/.test(shown + next), in_text = state === FOREIGN && held.in_section && as_text[at];
+                    if(text_probes && !in_section) show = !!state && !in_text && !/^<!--/.test(shown + next) && shown + next !== "</";
+                    else {
+                        var text = written_before(at) + part + next, open = open_markup(text, probe);
+                        show = open ? !open.comment : TAG.test(shown + next) && markup_read_after(text.slice(0, text.length - next.length - shown.length), probe);
+                    }
+                    if(!show) return end + marker;
+                    held.show = any_shown = true;
+                    open_from = at + marker.length;
+                    return end + marker + shown;
+                });
+                var with_marker = function(text){ return text.search(markers.found) !== -1; };
+                var texts = browser_comments(with_comment_ends(copy)).filter(with_marker);
+                if(with_starts !== copy){
+                    var shown_texts = browser_comments(with_comment_ends(with_starts)).filter(with_marker);
+                    texts = shown_texts.concat(texts.filter(function(text){ return shown_texts.indexOf(text) === -1; }));
+                }
+                // The place in the copy of a place in the text after "from" as it was written, or -1 for a
+                // place in a match or in the text of a protect comment.
+                var next_marker = new RegExp(either.source, "g");
+                // holder takes the place and the text of the marker that holds the place.
+                var place_after = function(from, written_place, holder){
+                    var longer = 0;
+                    next_marker.lastIndex = from;
+                    for(var marker = next_marker.exec(copy); marker; marker = next_marker.exec(copy)){
+                        var start = marker.index - from + longer, length = as_code_written(marker[0]).length;
+                        if(written_place < start) break;
+                        if(written_place < start + length){
+                            if(holder) holder.push(marker.index, marker[0]);
+                            return -1;
+                        }
+                        longer += length - marker[0].length;
+                    }
+                    return from + written_place - longer;
+                };
+                // The markup that starts with the text "lead" and goes on in the copy from the place "from":
+                // the place after its ">" and its text as it was written, or null. A tag ends at the first
+                // ">" outside a quoted attribute value, and other markup at the first ">". A ">"
+                // in the text of a protect comment gives null. Markup that nothing ends gives endless, with
+                // the rest of the copy as its text. The search reads the copy in steps, so that each call does
+                // not write the whole rest of the copy.
+                var markup_extent = function(from, lead){
+                    for(var step = 256, text = "", end = -1, all = false; end === -1 && !all; step *= 2){
+                        var cut = from + step >= copy.length ? -1 : copy.indexOf(">", from + step);
+                        all = cut === -1;
+                        text = lead + as_code_written(all ? copy.slice(from) : copy.slice(from, cut + 1));
+                        end = /^<\/?[a-z]/i.test(text) ? markup_end(text) : text.indexOf(">") + 1 || -1;
+                    }
+                    if(end === -1) return {endless: true, end: from, text: text};
+                    var holder = [], last = place_after(from, end - 1 - lead.length, holder);
+                    if(last !== -1) return {end: last + 1, text: text};
+                    // A match can hold the ">" where a browser ends a tag, for example in <p data-x=<%= x %>>.
+                    // The match is code of the page, so the tag goes on to its own ">": the first ">" of the
+                    // copy, outside a quoted value. There each match is the letters of its marker. When
+                    // a "<" outside a quoted value comes before that ">", the tag ends at the end of the match.
+                    if(!holder.length || markers.at_start(holder[1]) === null) return null;
+                    if(!/^<\/?[a-z]/i.test(text)) return null;
+                    var after = holder[0] + holder[1].length, in_copy = lead + copy.slice(from, after + 4096);
+                    var own = markup_end(in_copy), to = own === -1 ? after : from + own - lead.length;
+                    for(var other = to > after ? copy.indexOf("<", after) : -1; other !== -1 && other < to; other = copy.indexOf("<", other + 1)){
+                        if(!in_quoted_value(in_copy, lead.length + other - from)) to = after;
+                    }
+                    if(to < after) to = after;
+                    return {end: to, text: lead + as_code_written(copy.slice(from, to))};
+                };
+                // A match can lie in markup whose start the content shows: a tag, a comment with no "<!--" or
+                // the markup from "<?". The parser of the editor ends a tag at the comment of a match outside
+                // a quoted attribute value, and it reads other such markup as text. Thus the rule for markup
+                // that the editor does not read, below, also takes that markup. A match in a quoted attribute
+                // value of a tag needs no part: protected_parts_kept gives it back.
+                //
+                // The search goes back from each match over the starts of markup in the copy, and takes the
+                // first start whose markup holds the match. It reads at most eight starts and 4096 characters
+                // for each match. DOMParser then says, with a probe of text before each start, where a browser
+                // reads markup. Without that read, DOMParser reads the copy before each start.
+                //
+                // A browser reads no markup at a start that lies in other markup, for example in a tag that
+                // nothing ends. The search then goes on before that start, at most three times. Markup that
+                // nothing ends counts too, also with the match in a quoted attribute value: the editor reads
+                // no such value, so it can read a tag there.
+                var literal = [], starts_read = Object.create(null);
+                // The first markup before the place "before" that holds the place "at" or that nothing ends,
+                // or null. Markup that an earlier call gave gives null.
+                var markup_around = function(at, before){
+                    for(var start = copy.lastIndexOf("<", before), tries = 0; start !== -1 && tries < 8 && at - start < 4096; start = start > 0 ? copy.lastIndexOf("<", start - 1) : -1){
+                        if(!/^<[!?\/A-Za-z]/.test(copy.substr(start, 2)) || copy.substr(start, 4) === "<!--") continue;
+                        tries++;
+                        // Markup with no quote and no match before its first ">" ends at that ">".
+                        var close = copy.indexOf(">", start);
+                        if(close !== -1 && close < at && !/["\x27]/.test(copy.slice(start, close)) && !either.test(copy.slice(start, close))) continue;
+                        var read = starts_read[start] || (starts_read[start] = {extent: markup_extent(start, ""), listed: false});
+                        if(!read.extent || (!read.extent.endless && read.extent.end <= at)) continue;
+                        var in_tag = /^<\/?[a-z]/i.test(read.extent.text);
+                        if(read.listed || (!read.extent.endless && in_tag && in_quoted_value(read.extent.text, as_code_written(copy.slice(start, at)).length))) return null;
+                        read.listed = true;
+                        return {start: start, end: read.extent.end, text: read.extent.text, from: start, lead: "", endless: !!read.extent.endless};
+                    }
+                    return null;
+                };
+                // tag_ends_given_back leaves the code of a match in a tag in the copy, up to the ">" where a
+                // browser ends that tag, and an empty marker after it. The editor reads that code as attributes
+                // of the tag, and drops them. Thus that tag is markup that the editor does not read too. As
+                // above, the tag goes on to its own ">", or it ends after the code. code_tag gives that tag
+                // for the marker: the search reads the copy with letters in the place of the code. The rest
+                // of the match follows that marker, and is in the tag too.
+                var code_tag = function(at, marker, length, rest){
+                    for(var start = copy.lastIndexOf("<", Math.max(0, at - length - 1)), tries = 0; start !== -1 && tries < 8 && at - start < 4096; start = start > 0 ? copy.lastIndexOf("<", start - 1) : -1){
+                        if(!/^<\/?[A-Za-z]/.test(copy.substr(start, 3))) continue;
+                        tries++;
+                        var read = starts_read[start] || (starts_read[start] = {extent: markup_extent(start, ""), listed: false});
+                        if(!read.extent || read.extent.endless || read.extent.end !== at) continue;
+                        if(read.listed) return null;
+                        read.listed = true;
+                        var after = at + marker.length + (rest && copy.substr(at + marker.length, rest.length) === rest ? rest.length : 0);
+                        var masked = copy.slice(start, at - length) + new Array(length + 1).join("x") + copy.slice(at, after + 4096);
+                        var own = markup_end(masked), to = own === -1 ? after : start + own;
+                        for(var other = to > after ? copy.indexOf("<", after) : -1; other !== -1 && other < to; other = copy.indexOf("<", other + 1)){
+                            if(!in_quoted_value(masked, other - start)) to = after;
+                        }
+                        if(to < after) to = after;
+                        var read_as = copy.slice(start, at - length) + copy.slice(at, to) + (to === after ? ">" : "");
+                        return {start: start, end: to, text: as_code_written(copy.slice(start, to)), from: start, lead: "", code: true, read_as: read_as, code_at: at - length, code_length: length};
+                    }
+                    return null;
+                };
+                var around = [];
+                copy.replace(markers.found, function(marker, letters, at){
+                    var held = given[marker];
+                    var markup = held && held.code ? code_tag(at, marker, held.code, held.rest) : markup_around(at, at);
+                    if(markup) around.push(markup);
+                    return marker;
+                });
+                for(var walks = 0; around.length && walks < 4; walks++){
+                    var literal_probes = [], literal_text = "", literal_to = 0, outer = [];
+                    around.sort(function(a, b){ return a.start - b.start; });
+                    tinymce.each(around, function(markup){
+                        markup.probe = sentinels.marker_for(literal_probes, "");
+                        literal_text += as_code_written(copy.slice(literal_to, markup.start)) + TEXT_PROBE + markup.probe;
+                        literal_to = markup.start;
+                    });
+                    var literal_reads = probes_in_markup(literal_text + as_code_written(copy.slice(literal_to)), sentinels.found);
+                    tinymce.each(around, function(markup){
+                        if(literal_reads ? literal_reads[markup.probe] === true : markup_read_after(written_before(markup.start), probe)){
+                            literal.push(markup);
+                            return;
+                        }
+                        var other = markup.start > 0 ? markup_around(markup.start, markup.start - 1) : null;
+                        if(other) outer.push(other);
+                    });
+                    around = outer;
+                }
+                // The parser of the editor reads a comment from each "<!--" that it reads to the next "-->".
+                // A browser reads no comment at a "<!--" in a tag, for example in a tag whose "<" a match
+                // holds. The comment of a match after that "<!--" then ends the comment of the editor, and the
+                // match comes back as the text of a protect comment. comment_before_match says whether a
+                // "<!--" outside a protected part comes before such a match, with no "-->" between them.
+                var kept_at = function(place){
+                    return (kept || []).some(function(part){ return part.start <= place && part.end > place; });
+                };
+                var comment_before_match = function(){
+                    for(var start = copy.indexOf("<!--"), end = 0; start !== -1; start = copy.indexOf("<!--", end)){
+                        var close = copy.indexOf("-->", start + 4);
+                        end = close === -1 ? copy.length : close + 3;
+                        var held = kept_at(start) ? -1 : copy.slice(start, end).search(markers.found);
+                        if(held !== -1 && !kept_at(start + held)) return true;
+                    }
+                    return false;
+                };
+                if(!comment_before_match() && !texts.length && !whole.length && !ends.length && !any_shown && !literal.length && !any_given && !/<!---?>/.test(copy) && !COMMENT_START_IN_MARKUP.test(copy) && !COMMENT_START_AFTER_QUOTE.test(copy) && copy.indexOf("<!DOCTYPE") === -1) return;
+                // The number of comments of each text in the content.
+                var in_content = Object.create(null), found = [];
+                tinymce.each(browser_comments(has_code ? as_code_written(copy) : e.content), function(text){ in_content[text] = (in_content[text] || 0) + 1; });
+                tinymce.each(texts, function(text){
+                    // A hidden comment can end the comment, as its "-->" does in the content. The
+                    // text then ends with "<!--" and the marker of that comment, and the copy has
+                    // only the marker. The protected part then ends with that hidden comment. In
+                    // the content, the text of the comment does not have that "-->".
+                    var ended = HIDDEN_END.exec(text), by_hidden = !!ended && ends_comment[ended[1]] === true;
+                    var comment = comment_in(copy, by_hidden ? text.slice(0, ended.index) + ended[1] : text, by_hidden), data = as_read(as_written(text));
+                    if(!comment) return;
+                    comment.rest = "";
+                    comment.comments = [[comment.start, comment.end]];
+                    if(by_hidden) data = as_read(as_written(copy.slice(comment.start + 4, comment.end))).slice(0, -3);
+                    // A browser drops a "-", a "--" or a "--!" at the end of a comment that nothing
+                    // closes. A match can hold those characters, so the copy gives the text of that
+                    // comment as it was written. The protected part gets the rest of the end: the
+                    // rest of "-->", or ">" after "--!". Otherwise a browser reads the content after
+                    // the comment in the editor as part of the comment.
+                    if(comment.open){
+                        var all = as_read(as_written(copy.slice(comment.start + 4, comment.end)));
+                        var dropped = all.match(/(?:--!|--|-)?$/)[0];
+                        data = all.slice(0, all.length - dropped.length);
+                        comment.rest = {"": "-->", "-": "->", "--": ">", "--!": ">"}[dropped];
+                    }
+                    if(!in_content[data]) return;
+                    // A comment that starts at the "<!--" of a match: the protected part starts with
+                    // the match.
+                    var head = heads[text.match(markers.found)[0]];
+                    if(head && text.search(markers.found) === 0) comment.start -= head.length;
+                    in_content[data]--;
+                    found.push(comment);
+                });
+                tinymce.each(whole, function(marker){
+                    var at = copy.indexOf(marker);
+                    found.push({start: at, end: at + marker.length, rest: "", comments: [[at, at + marker.length, inner[marker]]]});
+                });
+                // The start in "before" of the comment with the text "text" that ends at the end of
+                // "before", or -1. "before" is a part of the copy.
+                var started = function(before, text){
+                    for(var s = before.lastIndexOf("<!--"); s !== -1; s = s > 0 ? before.lastIndexOf("<!--", s - 1) : -1){
+                        var read = as_read(as_written(before.slice(s + 4)));
+                        if(read.length > text.length) break;
+                        if(read === text) return s;
+                    }
+                    return -1;
+                };
+                // A comment can end before the rest of a match. The text of that comment gives its
+                // start in the copy, and the protected part goes on to the end of the match.
+                // The copy can have no such start. A match can hide the "<!--" of that comment. A
+                // browser also reads a comment with no "<!--", for example from "<!x" to the next ">".
+                // A protected part that starts in the rest of the match then starts at the end of the
+                // comment. Otherwise the editor writes that end as text, for example ">" as "&gt;".
+                //
+                // After an end tag or a doctype, that part starts at the start of that markup. The
+                // editor drops a doctype that it reads, with the text up to the next ">". Otherwise
+                // that ">" is the end of the protected part, and the editor drops the part too.
+                //
+                // rest_ends gives the end of each such match, at the place of its rest in the copy.
+                // rest_starts gives the start of that match there.
+                //
+                // The copy shows the text of such a match before its rest. The editor gets the whole
+                // match as one comment, so it reads no markup in that text. Thus the rules below start
+                // no protected part in that text, and a part that ends there goes on to the end of the
+                // match. in_match_text says whether a place of the copy is in that text. match_end
+                // gives the end of the match for a place in that text or at its end, else the place.
+                var rest_ends = Object.create(null), rest_starts = Object.create(null);
+                tinymce.each(ends, function(end){
+                    var at = copy.indexOf(end.marker), to = at - end.length, stop = at + end.own;
+                    rest_ends[at] = stop;
+                    rest_starts[at] = to;
+                    var start = end.text === null ? -1 : started(copy.slice(0, to), end.text);
+                    if(start !== -1){
+                        var head = heads[markers.at_start(copy.slice(start + 4))];
+                        found.push({start: head ? start - head.length : start, end: stop, rest: "", comments: [[start, at]]});
+                    } else {
+                        tinymce.each(found, function(part){
+                            if(part.start < at || part.start >= stop) return;
+                            part.start = to - end.tag;
+                            if(end.tag) part.comments.push([part.start, at]);
+                        });
+                    }
+                });
+                var in_match_text = function(place){
+                    for(var rest in rest_starts) if(place >= rest_starts[rest] && place < Number(rest)) return true;
+                    return false;
+                };
+                var match_end = function(place){
+                    for(var rest in rest_starts) if(place > rest_starts[rest] && place <= Number(rest)) return rest_ends[rest];
+                    return place;
+                };
+                // A match with a "<!--" that is code leaves a comment open for a browser, and the content
+                // after it is text of that comment. Markup there that nothing ends needs no end.
+                var in_browser_comment = function(place){
+                    var open = has_code ? open_markup(as_written(copy.slice(0, place)), probe) : null;
+                    return !!open && open.comment;
+                };
+                // The parser of the editor reads a doctype from "<!DOCTYPE" in capital letters to the
+                // next ">", and drops it. The editor gets each match as a protect comment, so the ">" of
+                // the first match ends that doctype, and the match is lost with it. A browser makes no
+                // node of a doctype in the content, and it ends that doctype at the first ">" of the
+                // content, also in a match or in the text of a protect comment. Thus a doctype with a
+                // match is a protected part, from its start to that ">". When a match holds that ">",
+                // the part goes on to the end of the match. A doctype that nothing ends goes on to the
+                // end of the content, and the part gives it a ">".
+                //
+                // The editor reads that doctype where a browser reads markup. It also reads it in markup
+                // that it reads as text: a comment with no "<!--", an end tag or a doctype. It reads
+                // none in the text of a match.
+                //
+                // The place in the copy of a place in the text of written_before, or -1 for a place in a
+                // match or in the text of a protect comment. With at_match, a place in a match gives the
+                // place of that match.
+                var each_marker = new RegExp(either.source, "g");
+                var copy_place = function(place, written_place, at_match){
+                    var from = safe_before(place), longer = 0;
+                    each_marker.lastIndex = from;
+                    for(var marker = each_marker.exec(copy); marker && marker.index < place; marker = each_marker.exec(copy)){
+                        var start = marker.index - from + longer, length = as_code_written(marker[0]).length;
+                        if(written_place < start) break;
+                        if(written_place < start + length) return at_match && markers.at_start(marker[0]) !== null ? marker.index : -1;
+                        longer += length - marker[0].length;
+                    }
+                    return from + written_place - longer;
+                };
+                var doctype_end = new RegExp(">|" + either.source, "g");
+                copy.replace(/<!DOCTYPE/g, function(doctype, start){
+                    if(in_match_text(start)) return doctype;
+                    var end = -1, with_match = false;
+                    doctype_end.lastIndex = start;
+                    for(var ended = doctype_end.exec(copy); ended && end === -1; ended = doctype_end.exec(copy)){
+                        with_match = with_match || markers.at_start(ended[0]) !== null;
+                        if(as_code_written(ended[0]).indexOf(">") !== -1) end = ended.index + ended[0].length;
+                    }
+                    var stop = end === -1 ? copy.length : match_end(end);
+                    if(!with_match && (end === -1 || stop === end)) return doctype;
+                    var text_before = written_before(start), open_before = open_markup(text_before, probe);
+                    if(open_before ? open_before.comment : !markup_read_after(text_before, probe) && open_tag(text_before, probe) === -1) return doctype;
+                    found.push({start: start, end: stop, rest: end === -1 && !in_browser_comment(start) ? ">" : "", comments: [[start, end === -1 ? stop : end]]});
+                    return doctype;
+                });
+                // The protected parts in the order of the copy. Two parts can hold the same text of the
+                // copy, for example a comment and that comment with the match after its end. They
+                // become one part.
+                found.sort(function(a, b){ return a.start - b.start || a.end - b.end; });
+                var content = "", at = 0, kept = [];
+                tinymce.each(found, function(comment){
+                    var last = kept[kept.length - 1];
+                    if(!last || comment.start >= last.end){
+                        kept.push(comment);
+                        return;
+                    }
+                    last.comments = last.comments.concat(comment.comments);
+                    if(comment.end > last.end){
+                        last.end = comment.end;
+                        last.rest = comment.rest;
+                    }
+                });
+                // A browser ends "<!-->" and "<!--->" at once. The parser of the editor reads a
+                // comment from there to the next "-->". The comment of a match or of a protected
+                // part can give that "-->". Thus such an empty comment is a protected part when a
+                // marker or a protected part follows it before the next end of a comment. It counts
+                // only where a browser starts a comment.
+                //
+                // A browser can also read a "<!--" as text of other markup: a comment with no "<!--"
+                // at its start, for example from "<!x", or a processing instruction. That markup ends
+                // at the next ">". The parser of the editor starts a comment at that "<!--" too. Thus
+                // the whole markup is a protected part, on the same condition. DOMParser says
+                // whether such markup is open at the "<!--". The markup starts at the first "<!",
+                // "<?" or "</" after the last ">" and the last protected part before that "<!--". A
+                // match can hide a ">" there, and the part then starts too early. That does no harm:
+                // the part comes back as it was written, and it holds no tag.
+                //
+                // A match can also hold the start of that markup, or the characters after its "<". The
+                // copy then shows no start, and the content as it was written gives it. The part then
+                // starts at that match, because the editor gets a match as one comment.
+                //
+                // A match can hold the ">" that ends the markup, and the copy then shows the match up
+                // to that ">". The part goes on to the end of that match, as for a comment that ends
+                // in a match. Otherwise the part cuts the match, and the editor gets its rest as text.
+                // That ">" can be the ">" of a "-->". The editor gets the match as one comment, so
+                // that "-->" in the match is not the next end of a comment.
+                // A protected part can also start before that ">", for example at that match. The
+                // markup then becomes the start of that part. Markup that nothing ends goes on to the
+                // end of the content, and the part gives it a ">". Otherwise a browser reads the
+                // content after it in the editor as part of that markup.
+                //
+                // That markup can also be an end tag or a doctype, which open_tag finds. A ">" in a
+                // quoted attribute value does not end an end tag. Thus the markup ends at the first
+                // ">" after which a browser reads markup again. An end tag that no ">" can end stays
+                // as it is.
+                //
+                // The editor reads a processing instruction from "<?" and a name to the next "?>" or
+                // "/>", and it starts no comment there. Such markup stays as it is: tag_ends_given_back
+                // read that processing instruction, and left its end beside a marker.
+                //
+                // The editor reads a CDATA section from "<![CDATA[" to the next "]]>", and it starts no
+                // comment there. Such markup stays as it is too: matches_protected_once keeps that
+                // section as one part.
+                //
+                // The search reads a copy where a filler hides each protected part: its first
+                // character shows the start of a part. It goes from the last "<!--" to the first,
+                // because a "<!--" that becomes a part counts for the one before it.
+                var hidden_parts = "", from = 0, PART = String.fromCharCode(1), FILLER = String.fromCharCode(2);
+                tinymce.each(kept, function(part){
+                    hidden_parts += copy.slice(from, part.start) + PART + new Array(part.end - part.start).join(FILLER);
+                    from = part.end;
+                });
+                hidden_parts += copy.slice(from);
+                var begun = [], follows = new RegExp(PART + "|" + either.source);
+                var end_or_part = new RegExp("[>" + PART + FILLER + "]|" + hidden.found.source + "|" + markers.found.source, "g");
+                hidden_parts.replace(/<!--(-?>)?/g, function(comment, ended, place){
+                    begun.push([place, place + comment.length, !!ended]);
+                    return comment;
+                });
+                for(var last = begun.length - 1; last >= 0; last--){
+                    var place = begun[last][0], after_place = begun[last][1], empty = begun[last][2];
+                    // The part of a later "<!--" can hold this one.
+                    if(hidden_parts.substr(place, 4) !== "<!--") continue;
+                    // The text where other markup can start.
+                    var after_parts = Math.max(hidden_parts.lastIndexOf(PART, place), hidden_parts.lastIndexOf(FILLER, place)) + 1;
+                    var gap = hidden_parts.slice(Math.max(after_parts, hidden_parts.lastIndexOf(">", place) + 1), place);
+                    var markup = gap.search(/<[!?\/]/);
+                    var after_it = hidden_parts.slice(after_place);
+                    var next = after_it.search(follows), closed = after_it.search(/--!?>/);
+                    var match_start = next === -1 ? undefined : rest_starts[after_place + next];
+                    if(closed !== -1 && match_start !== undefined && after_place + closed >= match_start) closed = -1;
+                    if(next === -1 || (closed !== -1 && closed < next)) continue;
+                    var text_there = written_before(place);
+                    if(markup === -1){
+                        var written_end = text_there.lastIndexOf(">") + 1, written_start = text_there.slice(written_end).search(/<[!?\/]/);
+                        var shown_start = written_start === -1 ? -1 : copy_place(place, written_end + written_start, true);
+                        if(shown_start >= place - gap.length) markup = shown_start - (place - gap.length);
+                    }
+                    var open_there = markup === -1 && !empty ? null : open_markup(text_there + "<!--", probe);
+                    var part_start = place, part_end = after_place;
+                    var end_of_markup = after_place, part_rest = "";
+                    // An end tag or a doctype can be open at the "<!--". A ">" in a quoted attribute value
+                    // does not end an end tag, so that tag can start before the last ">". The copy must
+                    // show the start of that markup, or a match must hold it.
+                    //
+                    // A match can also hold the "<" of a start tag. The editor then reads no tag there,
+                    // and starts a comment at a "<!--" in that tag, as in an end tag. Thus that tag is a
+                    // protected part too, from that match.
+                    //
+                    // A start tag that nothing ends gets a ">", as an end tag does. Otherwise the first
+                    // closing tag that the editor adds ends it, and the next save adds that closing tag
+                    // again.
+                    //
+                    // The tag gets that end only when the editor reads no tag there with it. For that, a
+                    // match or a comment of the protect setting must lie outside each quoted attribute
+                    // value. No other tag can start in the tag either. Otherwise the editor reads a tag at
+                    // the next save, and can drop it with its matches. unread_tag tests that, with a ">"
+                    // in the place of each match.
+                    //
+                    // A browser reads the content after the start tag of an element with raw text as text
+                    // of that element, up to its end tag. Thus the part of such a tag goes on to that end
+                    // tag. Without that end tag, the part goes on to the end of the content, and it gets
+                    // the end tag there. The content of the page after it then stays out of that element.
+                    // A tag that nothing ends gets its ">" before that end tag, when unread_tag allows it.
+                    //
+                    // A protected part can lie in that markup, for example a doctype of the editor. That
+                    // part can hold the ">" that ends the markup. Otherwise the search for that ">" goes
+                    // on after the part. The part of the markup takes the place of each such part.
+                    var tag_number = open_there ? -1 : open_tag(text_there, probe);
+                    var tag_at = tag_number === -1 ? -1 : copy_place(place, tag_starts(text_there)[tag_number], true);
+                    var start_tag = false;
+                    if(!open_there && tag_number === -1){
+                        var tail_from = text_there.lastIndexOf(">") + 1, in_tail = text_there.slice(tail_from).search(/<[a-z]/i);
+                        start_tag = in_tail !== -1 && copy_place(place, tail_from + in_tail) === -1 && markup_read_after(text_there.slice(0, tail_from + in_tail), probe);
+                        if(start_tag) tag_at = copy_place(place, tail_from + in_tail, true);
+                    }
+                    var raw_text = start_tag ? RAW_TEXT_TAG.exec(text_there.slice(tail_from + in_tail)) : null;
+                    var plain = start_tag && PLAINTEXT_TAG.test(text_there.slice(tail_from + in_tail));
+                    var tag_named = start_tag && !raw_text && !plain ? /^<([A-Za-z][^\t\n\f\r \/>]*)(?=[\t\n\f\r \/])/.exec(text_there.slice(tail_from + in_tail)) : null;
+                    var tag = tag_at !== -1 && !kept.some(function(part){ return part.start < tag_at && part.end > tag_at; });
+                    var unread_tag = function(){
+                        var holder = markers.at_start(copy.slice(tag_at)), held = as_code_written(holder), head = held.slice(held.lastIndexOf(">") + 1);
+                        var other = false, rest = copy.slice(tag_at + holder.length).replace(markers.found, function(marker){
+                            other = other || /<[a-z0-9:._-]*$/i.test(as_code_written(marker));
+                            return ">";
+                        });
+                        if(other || /<[a-z]/i.test(rest)) return false;
+                        return markup_end(head.slice(head.search(/<[a-z]/i)) + hidden.as_written(rest, protect_comments)) !== -1;
+                    };
+                    if(!tag && markup === -1 && !empty) continue;
+                    var ends_tag = function(to, rest){ return !tag || markup_read_after(written_before(to) + rest, probe); };
+                    if(tag || (open_there && !open_there.comment && markup !== -1)){
+                        part_start = tag ? tag_at : place - gap.length + markup;
+                        // The markup cannot start in the text of a match that the copy shows.
+                        if(in_match_text(part_start)) continue;
+                        // A match that holds the start of the markup is in the part from its own start.
+                        if(rest_starts[part_start] !== undefined) part_start = rest_starts[part_start];
+                        if(INSTRUCTION_OF_EDITOR.test(hidden_parts.slice(part_start)) || CDATA_OF_EDITOR.test(hidden_parts.slice(part_start))) continue;
+                        // The ">" of an empty comment ends the markup.
+                        empty = empty && ends_tag(after_place, "");
+                        // A hidden comment that is a comment ends the markup too, as its "-->" does in
+                        // the content.
+                        var stop = -1, end_text = "";
+                        end_or_part.lastIndex = 0;
+                        for(var ended = empty ? null : end_or_part.exec(after_it); ended; ended = end_or_part.exec(after_it)){
+                            var in_part = ended[0] === PART || ended[0] === FILLER;
+                            if(in_part && tag){
+                                var part_stop = after_place + ended.index + 1;
+                                while(hidden_parts.charAt(part_stop) === FILLER) part_stop++;
+                                end_or_part.lastIndex = part_stop - after_place;
+                                if(!ends_tag(part_stop, "")) continue;
+                                stop = part_stop - after_place;
+                                break;
+                            }
+                            // A match can hold the ">" that ends the markup, with no part of it in the
+                            // copy. The part then goes on to the end of that match.
+                            if(markers.at_start(ended[0]) !== null){
+                                var held = as_code_written(ended[0]), ends_in = false;
+                                for(var k = held.indexOf(">"); k !== -1 && !ends_in; k = held.indexOf(">", k + 1)){
+                                    ends_in = !tag || markup_read_after(written_before(after_place + ended.index) + held.slice(0, k + 1), probe);
+                                }
+                                if(!ends_in) continue;
+                                stop = ended.index;
+                                end_text = ended[0];
+                                break;
+                            }
+                            if(!in_part && ended[0] !== ">" && with_comment_ends(ended[0]) === ended[0]) continue;
+                            if(!in_part && !ends_tag(after_place + ended.index + ended[0].length, "")) continue;
+                            stop = ended.index;
+                            end_text = ended[0];
+                            break;
+                        }
+                        // A quoted attribute value can be open at the end of a tag that nothing ends. The
+                        // part then gives that tag the quote before the ">".
+                        var last_rest = "", raw_rest = null;
+                        if(!empty && stop === -1){
+                            tinymce.each([">", "\">", "'>"], function(rest){
+                                if(!last_rest && ends_tag(copy.length, rest)) last_rest = rest;
+                            });
+                            if(!last_rest && raw_text){
+                                var end_tag = "</" + raw_text[1] + ">";
+                                tinymce.each(["", ">", "\">", "'>"], function(rest){
+                                    if(raw_rest === null && ends_tag(copy.length, rest + end_tag)) raw_rest = rest;
+                                });
+                                if(raw_rest !== null) last_rest = raw_rest + end_tag;
+                            }
+                            // No end ends a plaintext element: the part goes on to the end of the content.
+                            if(!(plain && !last_rest) && (!last_rest || (raw_rest && !unread_tag()))) continue;
+                        }
+                        if(end_text === PART || end_text === FILLER){
+                            var later_start = after_place + stop, later_part = null;
+                            tinymce.each(kept, function(part){ if(part.start === later_start) later_part = part; });
+                            if(later_part){
+                                later_part.start = part_start;
+                                later_part.comments.push([part_start, later_start]);
+                                hidden_parts = hidden_parts.slice(0, part_start) + PART + new Array(later_start - part_start + 1).join(FILLER) + hidden_parts.slice(later_start + 1);
+                            }
+                            continue;
+                        }
+                        if(!empty) end_of_markup = stop === -1 ? copy.length : after_place + stop + end_text.length;
+                        if(!empty && stop === -1 && !(start_tag && raw_rest === null && !unread_tag()) && !in_browser_comment(part_start)) part_rest = last_rest;
+                        part_end = match_end(end_of_markup);
+                    } else if(!(empty && open_there && open_there.comment && open_there.text === "") || in_match_text(place)) continue;
+                    if(tag){
+                        kept = kept.filter(function(part){
+                            if(part.start < part_start || part.start >= part_end) return true;
+                            part_end = Math.max(part_end, part.end);
+                            return false;
+                        });
+                    }
+                    // A part of markup that nothing ends, and that gets no end, is open.
+                    kept.push({start: part_start, end: part_end, rest: part_rest, open: !empty && stop === -1 && part_rest === "", tag_name: tag && tag_named && stop !== -1 ? tag_named[1].toLowerCase() : "", comments: [[part_start, end_of_markup]]});
+                    hidden_parts = hidden_parts.slice(0, part_start) + PART + new Array(part_end - part_start).join(FILLER) + hidden_parts.slice(part_end);
+                }
+                // A match can hold the start of markup that the editor does not read: a tag, a comment with no
+                // "<!--" or the markup from "<?". The editor then reads the rest of that markup as text, and
+                // writes its ">" as "&gt;". For this reason, that markup is a protected part, from that match
+                // to its ">". A browser reads markup at that start: the second read shows it.
+                // The editor still reads no element there, so it drops a later end tag of that tag.
+                //
+                // The part counts only when the editor reads that ">" as text. The parser of the editor reads
+                // the copy with a sentinel after each such ">". There each marker and each protected part is a
+                // comment of the protect setting, as the editor gets them. A ">" that ends a tag of the
+                // content for the editor needs no part: the editor gives that content back as it was written.
+                // The same applies to a ">" in the raw text of an element that the editor reads, and to a
+                // ">" in the text of a match that the copy shows.
+                //
+                // A tag ends at the first ">" outside a quoted attribute value, and other markup at the first
+                // ">". A ">" in a later match needs no part either: the editor gets that match as a comment.
+                // The editor gets an element for a start tag of an element that its schema holds, unless
+                // the element has raw text. DOMParser reads the tag with the markers, and gives the
+                // attributes that hold no match: the element of the editor gets them, so that it shows as
+                // the page shows it. element_for gives that element for the markup of a tag, or null.
+                // The editor removes the space after a br element, so the tag of a br stays a protected part.
+                var element_for = function(markup){
+                    var named = /^<([A-Za-z][^\t\n\f\r \/>]*)/.exec(markup.text), name = named ? named[1].toLowerCase() : "";
+                    if(!named || name === "br" || !editor.schema.getElementRule(name)) return null;
+                    var read_tag = new DOMParser().parseFromString("<template>" + (markup.read_as || markup.lead + copy.slice(markup.from, markup.end)) + "</template>", "text/html").querySelector("template").content.firstElementChild;
+                    if(!read_tag || read_tag.localName !== name) return null;
+                    var element = {name: named[1], at: markup.at, from: markup.from, lead: markup.lead, attributes: "", short: !!editor.schema.getShortEndedElements()[name], code: markup.code ? [markup.code_at, markup.code_length] : null, matches: Object.create(null)};
+                    for(var a = 0; a < read_tag.attributes.length; a++){
+                        var attribute = read_tag.attributes[a];
+                        if(!/^[A-Za-z][A-Za-z0-9_:.\-]*$/.test(attribute.name) || /^(?:on|data-mce-)/i.test(attribute.name) || either.test(attribute.name) || attribute.value.search(hidden.found) !== -1) continue;
+                        // A match in the value is a comment of the protect setting there, as in the value of each
+                        // other element. matches gives the matches of each such attribute as they were written.
+                        var held = [], value = attribute.value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+                        element.attributes += " " + attribute.name + "=\"" + value.replace(markers.found, function(marker){
+                            held.push(as_written(marker));
+                            return "<!--mce:protected " + escape(as_written(marker)) + "-->";
+                        }) + "\"";
+                        if(held.length) element.matches[attribute.name.toLowerCase()] = held;
+                    }
+                    return element;
+                };
+                // Gives the markup of a start tag of an element with raw text the text and the end tag of that
+                // element, as the rule for markup that the editor does not read says below. It gives false
+                // when that markup can be no part.
+                var raw_text_taken = function(markup){
+                var raw_text = as_code_written(copy.slice(markup.end)), closing = new RegExp("</" + markup.raw + "[\\t\\n\\f\\r />]", "i").exec(raw_text);
+                var closed = closing ? markup_end(raw_text.slice(closing.index)) : -1;
+                var to = closed === -1 ? -1 : place_after(markup.end, closing.index + closed - 1);
+                if(closing && (to === -1 || in_match_text(to))) return false;
+                markup.rest = closing ? "" : "</" + markup.raw + ">";
+                markup.end = closing ? to + 1 : copy.length;
+                if(!markup_read_after(written_before(markup.end) + markup.rest, probe)) return false;
+                if(kept.some(function(part){ return part.start < markup.start && part.end > markup.start; })) return false;
+                kept = kept.filter(function(part){
+                    if(part.start < markup.start || part.start >= markup.end) return true;
+                    markup.end = Math.max(markup.end, part.end);
+                    return false;
+                });
+                    return true;
+                };
+                var unread = [];
+                copy.replace(markers.found, function(marker, letters, at){
+                    var held = holds[at], extent = held && held.show && !in_match_text(at) ? markup_extent(at + marker.length, held.shown) : null;
+                    if(extent) unread.push({start: rest_starts[at] !== undefined ? rest_starts[at] : at, end: extent.end, text: extent.text, at: at, from: at + marker.length, lead: held.shown, endless: !!extent.endless});
+                    return marker;
+                });
+                tinymce.each(literal, function(markup){ if(!in_match_text(markup.start)) unread.push(markup); });
+                unread = tinymce.grep(unread, function(markup){
+                    var raw = RAW_TEXT_TAG.exec(markup.text);
+                    markup.rest = "";
+                    markup.raw = raw && raw[1];
+                    markup.plain = PLAINTEXT_TAG.test(markup.text);
+                    if(markup.endless){
+                        markup.raw = null;
+                        markup.plain = false;
+                        return !kept.some(function(part){ return part.start <= markup.start && part.end > markup.start; });
+                    }
+                    return !in_match_text(markup.end - 1) && !kept.some(function(part){ return part.start < markup.end && part.end > markup.start; });
+                });
+                unread.sort(function(a, b){ return a.start - b.start; });
+                if(unread.length){
+                    var ends_list = [], pieces = [], view = "", read_to = 0, text_ends = Object.create(null);
+                    tinymce.each(kept, function(part){ pieces.push([part.start, part.end, "<!--mce:protected-->"]); });
+                    for(var rest in rest_starts) pieces.push([rest_starts[rest], Number(rest), ""]);
+                    tinymce.each(unread, function(markup){
+                        markup.sentinel = sentinels.marker_for(ends_list, "");
+                        if(!markup.endless) pieces.push([markup.end, markup.end, markup.sentinel]);
+                    });
+                    pieces.sort(function(a, b){ return a[0] - b[0] || a[1] - b[1]; });
+                    tinymce.each(pieces, function(piece){
+                        if(piece[0] < read_to) return;
+                        view += copy.slice(read_to, piece[0]) + piece[2];
+                        read_to = piece[1];
+                    });
+                    view = (view + copy.slice(read_to)).replace(markers.found, function(marker){ return "<!--mce:protected " + marker + "-->"; });
+                    var text_end = new RegExp(">(" + sentinels.found.source + ")", "g");
+                    // The editor also changes the content when it drops the tag that holds that ">". The parser
+                    // gives no callback for an end tag that no open element has, so the text after that tag
+                    // follows a text. The editor also drops a start tag of an element that its schema does not
+                    // hold. The text after such a tag starts with the sentinel.
+                    //
+                    // The parser can also end a tag at the comment of a match, outside a quoted attribute value.
+                    // It then gives that comment as an attribute of the tag, and the editor drops the match with
+                    // that attribute. in_read_tag gives those matches, and markup that holds one of them counts.
+                    //
+                    // A ">" in the raw text of an element that the editor reads does not count.
+                    var before = "", in_read_tag = Object.create(null);
+                    var other = function(){ before = "other"; };
+                    new tinymce.html.SaxParser({
+                        validate: false,
+                        start: function(name, attributes){
+                            for(var a = 0; a < attributes.length; a++){
+                                (attributes[a].name + " " + (attributes[a].value || "")).replace(markers.found, function(marker){
+                                    in_read_tag[marker] = true;
+                                    return marker;
+                                });
+                            }
+                            before = editor.schema.getElementRule(name.toLowerCase()) ? "start" : "dropped";
+                        },
+                        end: other,
+                        comment: other,
+                        cdata: other,
+                        doctype: other,
+                        pi: other,
+                        text: function(value, raw){
+                            var first = sentinels.at_start(value);
+                            if(!raw) value.replace(text_end, function(found, sentinel){
+                                text_ends[sentinel] = true;
+                                return found;
+                            });
+                            if(!raw && first && (before === "text" || before === "dropped")) text_ends[first] = true;
+                            before = "text";
+                        }
+                    }, editor.schema).parse(hidden.as_written(view, protect_comments));
+                    tinymce.each(unread, function(markup){
+                        copy.slice(markup.start, markup.endless ? copy.length : markup.end).replace(markers.found, function(marker){
+                            if(in_read_tag[marker]) text_ends[markup.sentinel] = true;
+                            return marker;
+                        });
+                    });
+                    var unread_to = 0;
+                    tinymce.each(unread, function(markup){
+                        if(!(markup.code || text_ends[markup.sentinel]) || markup.start < unread_to) return;
+                        // A browser reads the content after the start tag of an element with raw text as text of
+                        // that element. Thus the part of such a tag goes on to the end tag of the element, or to
+                        // the end of the content, where it gets that end tag. DOMParser says whether a browser
+                        // reads markup again after that end. A match that holds a part of that end tag gives no
+                        // part.
+                        // A plaintext element has no end tag: all the content after its start tag is its text.
+                        // Its part goes on to the end of the content, and has no end.
+                        //
+                        // A browser reads the content after the start of markup that nothing ends as that markup,
+                        // to the end of the content. The editor reads tags there, and drops a match that it reads
+                        // in such a tag. Then that markup is such a part too, from its start. Without such a
+                        // match, the editor gives that content back as it was written.
+                        if(markup.plain || markup.endless){
+                            if(kept.some(function(part){ return part.start < markup.start && part.end > markup.start; })) return;
+                            kept = kept.filter(function(part){ return part.start < markup.start; });
+                            markup.end = copy.length;
+                            markup.open = true;
+                            markup.raw = null;
+                        }
+                        if(markup.raw && !raw_text_taken(markup)) return;
+                        var named = !markup.raw && !markup.plain && !markup.endless && /^<([A-Za-z][^\t\n\f\r \/>]*)/.exec(markup.text), element = named ? element_for(markup) : null;
+                        unread_to = markup.end;
+                        kept.push({start: markup.start, end: markup.end, rest: markup.rest, open: !!markup.open, tag_name: named ? named[1].toLowerCase() : "", element: element, comments: [[markup.start, markup.end]]});
+                    });
+                }
+                // For this reason, the parser of the editor reads the content as the editor gets it. There
+                // each match is a comment of the protect setting, and each protected part is one such comment.
+                // A comment whose text holds the start of the comment of a match is such a comment of the
+                // editor. It becomes a protected part: from the first "<!--" after the last end of a comment,
+                // to the "-->" after that match, or to the end of the match.
+                var comment_kept = false;
+                if(comment_before_match()){
+                    var net_pieces = [], net_view = "", net_to = 0, broken = [];
+                    tinymce.each(kept, function(part){ net_pieces.push([part.start, part.end, "<!--mce:protected-->"]); });
+                    for(var net_rest in rest_starts) net_pieces.push([rest_starts[net_rest], Number(net_rest), ""]);
+                    net_pieces.sort(function(a, b){ return a[0] - b[0] || a[1] - b[1]; });
+                    tinymce.each(net_pieces, function(piece){
+                        if(piece[0] < net_to) return;
+                        net_view += copy.slice(net_to, piece[0]) + piece[2];
+                        net_to = piece[1];
+                    });
+                    net_view = (net_view + copy.slice(net_to)).replace(markers.found, function(marker){ return "<!--mce:protected " + marker + "-->"; });
+                    new tinymce.html.SaxParser({
+                        validate: false,
+                        comment: function(text){
+                            var from = text.indexOf("<!--mce:protected "), held = from === -1 ? -1 : text.slice(from).search(markers.found);
+                            if(held !== -1) broken.push(markers.at_start(text.slice(from + held)));
+                        }
+                    }, editor.schema).parse(hidden.as_written(net_view, protect_comments));
+                    tinymce.each(broken, function(marker){
+                        var at = marker ? copy.indexOf(marker) : -1;
+                        if(at === -1 || kept_at(at) || in_match_text(at)) return;
+                        // The last end of a comment before the match: a "-->", a protected part or another match.
+                        var lower = copy.lastIndexOf("-->", at) === -1 ? 0 : copy.lastIndexOf("-->", at) + 3;
+                        tinymce.each(kept, function(part){ if(part.end <= at) lower = Math.max(lower, part.end); });
+                        next_marker.lastIndex = lower;
+                        for(var other = next_marker.exec(copy); other && other.index < at; other = next_marker.exec(copy)) lower = other.index + other[0].length;
+                        var start = copy.indexOf("<!--", lower), after = at + marker.length, closed = /--!?>/.exec(copy.slice(after));
+                        var end = closed ? after + closed.index + closed[0].length : after;
+                        if(start === -1 || start > at || in_match_text(start)) return;
+                        if(kept.some(function(part){ return (part.start < start && part.end > start) || (part.start < end && part.end > end); })) return;
+                        kept = kept.filter(function(part){ return part.end <= start || part.start >= end; });
+                        kept.push({start: start, end: end, rest: "", open: false, tag_name: "", element: null, comments: [[start, end]]});
+                        comment_kept = true;
+                    });
+                }
+                kept.sort(function(a, b){ return a.start - b.start; });
+                // A protected part writes the characters of its comments with encoded, and the text
+                // of a match outside them with outside. comments gives the start and the end of each
+                // comment in the copy. For a marker of whole, it also gives the comment in the text
+                // of that marker.
+                //
+                // At an undo, the part of a marker can hold a hidden comment. The protected part writes
+                // that comment as its match, as matches_protected_once does. Otherwise the read gives
+                // back the comment, and the match is lost. A hidden comment in the copy itself stays
+                // as it was written. The copy holds the text of each comment of the content. It also
+                // holds the text of a match up to the end of a comment that ends in that match.
+                var matched = hidden_matches(editor, hidden, hidden_copy, e.format === "raw");
+                var match_written = function(text){ return hidden.as_written(text, protect_comments, matched); };
+                var part_written = function(text){ return hidden.as_written(markers.as_written(text, parts, match_written), protect_comments); };
+                // For each name, the end tags of the copy end the start tags of that name in their order, as
+                // a browser ends them. end_tag gives each kept start tag the place of its end tag in the
+                // copy, or null. A tag that is an element in the editor writes its end tag only when the
+                // content has one, or when content follows the element in the editor.
+                //
+                // The editor reads no element at a start tag that stays a protected part, so it drops the end
+                // tag of that element. Thus that end tag is a protected part too. end_tag_parts gives those
+                // parts.
+                var pair_end_tags = function(){
+                    var tagged = Object.create(null);
+                    tinymce.each(kept, function(part){
+                        part.end_tag = null;
+                        if(part.tag_name && !editor.schema.getShortEndedElements()[part.tag_name]) (tagged[part.tag_name] = tagged[part.tag_name] || []).push([part.end, 0, part]);
+                    });
+                    for(var tagged_name in tagged){
+                        var tags = tagged[tagged_name], range = 0, opened = [];
+                        var named_tag = new RegExp("<(/?)" + tagged_name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&") + "(?=[\\t\\n\\f\\r />])[^<>]*>", "gi");
+                        copy.replace(named_tag, function(found, slash, place){
+                            tags.push([place, slash ? 2 : 1, found.length]);
+                            return found;
+                        });
+                        tags.sort(function(a, b){ return a[0] - b[0] || a[1] - b[1]; });
+                        for(var t = 0; t < tags.length; t++){
+                            var tag_place = tags[t][0], kind = tags[t][1];
+                            if(kind === 0){
+                                opened.push(tags[t][2]);
+                                continue;
+                            }
+                            while(range < kept.length && kept[range].end <= tag_place) range++;
+                            if((range < kept.length && kept[range].start <= tag_place) || in_match_text(tag_place)) continue;
+                            var ended = kind === 1 ? opened.push(null) && null : opened.pop();
+                            if(ended) ended.end_tag = [tag_place, tag_place + tags[t][2]];
+                        }
+                    }
+                };
+                pair_end_tags();
+                var end_tag_parts = function(){
+                    var end_tags = [];
+                    tinymce.each(kept, function(part){
+                        if(part.end_tag && !part.element) end_tags.push({start: part.end_tag[0], end: part.end_tag[1], rest: "", comments: [part.end_tag.slice()]});
+                    });
+                    return end_tags;
+                };
+                // The start tag that the editor gets for each element of a kept tag. A match can hold the
+                // start of that tag. The read then writes the text of the match before the tag with the tag:
+                // the editor can put an element of its own between a comment and the element. An empty
+                // comment of the protect setting follows the start tag, so that the editor does not remove
+                // the element when it is empty.
+                var place_element = function(part){
+                    var tag = part.element;
+                    if(!tag) return;
+                    var holder = tag.at === undefined ? "" : part_written(copy.slice(tag.at, tag.from));
+                    if(holder.slice(holder.length - tag.lead.length) !== tag.lead){
+                        part.element = null;
+                        return;
+                    }
+                    var head = tag.at === undefined ? "" : part_written(copy.slice(part.start, tag.at)) + holder.slice(0, holder.length - tag.lead.length);
+                    // The tag with letters in the place of each match, of each hidden comment and of the code
+                    // that tag_ends_given_back left in the copy. Each of them keeps its length.
+                    var letters = function(length){ return new Array(length + 1).join("x"); }, in_tag = copy.slice(tag.from, part.end);
+                    if(tag.code) in_tag = in_tag.slice(0, tag.code[0] - tag.from) + letters(tag.code[1]) + in_tag.slice(tag.code[0] - tag.from + tag.code[1]);
+                    var masked = tag.lead + in_tag.replace(next_marker, function(marker){ return letters(part_written(marker).length); });
+                    tag.id = tag_id(head + tag.lead + part_written(copy.slice(tag.from, part.end)), tag.name, !!part.end_tag, head.length, masked, tag.matches);
+                    tag.placed = "<" + tag.name + " data-mce-kept-tag=\"" + tag.id + "\"" + tag.attributes + ">" + (tag.short ? "" : "<!--mce:protected -->");
+                };
+                tinymce.each(kept, place_element);
+                var by_start = function(a, b){ return a.start - b.start; };
+                // The editor drops an element in a place where its schema does not allow it, and it makes
+                // more than one element of a tag where it repairs the content. The tag and its matches
+                // would then be lost, or written more than one time. For this reason, the parser of the
+                // editor and DOMParser read the content with those start tags, as the editor and the browser
+                // do at a write. The serializer of the editor then reads the result, as it does at a read. A
+                // tag that does not give exactly one element there stays a protected part. The check goes
+                // again after such a tag, because the other elements can change with it.
+                //
+                // A match can end with the start of a start tag, and tag_ends_given_back gives that start back
+                // to the editor. The editor then reads the tag, but it removes an empty element, and it drops
+                // or moves an element in a place where its schema does not allow it. The start of the tag in
+                // the match is then lost. The editor also writes a line break before the tag of some
+                // elements, for example a paragraph, and that line break comes between the match and the tag.
+                // For this reason, the check also reads each such tag with the attribute. A tag that gives
+                // no element after the comment of its match, or that gets a line break, becomes a kept tag
+                // too, with the match as the text before it. Such a tag of an element with raw text becomes
+                // one part with the text and the end tag of that element.
+                var given_tags = [], given_numbers = Object.create(null);
+                var line_before = editor.settings.indent === false ? {} : tinymce.makeMap(editor.settings.indent_before || "");
+                if(any_given) copy.replace(markers.found, function(marker, letters, at){
+                    if(given[marker] !== true || !/^<[A-Za-z]/.test(copy.substr(at + marker.length, 2))) return marker;
+                    given_numbers[marker] = given_tags.push({marker: marker, at: at}) - 1;
+                    return marker;
+                });
+                var marker_and_tag = new RegExp("(" + markers.found.source + ")(<[A-Za-z][^\\t\\n\\f\\r />]*)", "g");
+                var kept_given_tag = function(tag){
+                    var from = tag.at + tag.marker.length, extent = markup_extent(from, ""), start = rest_starts[tag.at] !== undefined ? rest_starts[tag.at] : tag.at;
+                    // A browser reads the content after the start of a tag that nothing ends as that tag. Such a
+                    // tag is an open part with its match, to the end of the content.
+                    if(extent && extent.endless){
+                        if(in_match_text(tag.at) || kept.some(function(part){ return part.start <= start && part.end > start; })) return null;
+                        kept = kept.filter(function(part){ return part.start < start; });
+                        return {start: start, end: copy.length, rest: "", open: true, tag_name: "", element: null, comments: [[start, copy.length]]};
+                    }
+                    if(!extent || in_match_text(tag.at) || in_match_text(extent.end - 1) || PLAINTEXT_TAG.test(extent.text)) return null;
+                    if(kept.some(function(part){ return part.start < extent.end && part.end > start; })) return null;
+                    var markup = {start: start, end: extent.end, text: extent.text, at: tag.at, from: from, lead: "", rest: ""}, named = /^<([A-Za-z][^\t\n\f\r \/>]*)/.exec(extent.text);
+                    var raw = RAW_TEXT_TAG.exec(extent.text);
+                    if(raw){
+                        markup.raw = raw[1];
+                        if(!raw_text_taken(markup)) return null;
+                        return {start: start, end: markup.end, rest: markup.rest, open: false, tag_name: "", element: null, comments: [[start, markup.end]]};
+                    }
+                    return {start: start, end: extent.end, rest: "", open: false, tag_name: named ? named[1].toLowerCase() : "", element: element_for(markup), comments: [[start, extent.end]]};
+                };
+                var last_checked = [], last_read = null;
+                for(var checks = 0, changed = true; changed && checks < 5 && (given_tags.length || kept.some(function(part){ return part.element; })); checks++){
+                    var with_elements = "", elements_to = 0, in_editor = Object.create(null), checked = kept.concat(end_tag_parts()).sort(by_start);
+                    tinymce.each(checked, function(part, number){
+                        var placed = part.element ? part.element.placed.replace("data-mce-kept-tag=\"" + part.element.id + "\"", "data-mce-kept-tag=\"" + number + "\"") : "<!--mce:protected-->";
+                        with_elements += copy.slice(elements_to, part.start) + placed;
+                        elements_to = part.end;
+                    });
+                    with_elements = (with_elements + copy.slice(elements_to)).replace(marker_and_tag, function(found, marker, letters, tag){
+                        return given_numbers[marker] === undefined ? found : marker + tag + " data-mce-kept-tag=\"g" + given_numbers[marker] + "\"";
+                    }).replace(markers.found, function(marker){ return "<!--mce:protected " + marker + "-->"; });
+                    var parsed = editor.parser.parse(hidden.as_written(with_elements, protect_comments), {isRootContent: true, insert: true});
+                    var as_set = new DOMParser().parseFromString("<body>" + new tinymce.html.Serializer({}, editor.schema).serialize(parsed), "text/html");
+                    tags_read = in_editor;
+                    try {
+                        editor.serializer.serialize(as_set.body, {format: "html", getInner: true, no_events: true, plain_read: true});
+                    } finally {
+                        tags_read = null;
+                    }
+                    last_checked = checked;
+                    last_read = in_editor;
+                    changed = false;
+                    tinymce.each(checked, function(part, number){
+                        if(!part.element || in_editor[number] === 1) return;
+                        part.element = null;
+                        changed = true;
+                    });
+                    var more_kept = [];
+                    given_tags = tinymce.grep(given_tags, function(tag){
+                        var value = "g" + given_numbers[tag.marker];
+                        var read = in_editor["tag " + value];
+                        if(read && !line_before[read.name] && (in_editor["prev " + value] || "").indexOf(tag.marker) !== -1) return true;
+                        var part = kept_given_tag(tag);
+                        delete given_numbers[tag.marker];
+                        if(part) more_kept.push(part);
+                        return false;
+                    });
+                    if(more_kept.length){
+                        kept = kept.concat(more_kept).sort(by_start);
+                        pair_end_tags();
+                        tinymce.each(kept, place_element);
+                        changed = true;
+                    }
+                }
+                // The last check gives the name and the attributes of each element as a read gives them.
+                tinymce.each(last_checked, function(part, number){
+                    if(part.element && last_read["tag " + number]) kept_tags[part.element.id].read = last_read["tag " + number];
+                });
+                kept = kept.concat(end_tag_parts()).sort(by_start);
+                tinymce.each(kept, function(part){
+                    if(part.element){
+                        content += copy.slice(at, part.start) + part.element.placed;
+                        at = part.end;
+                        return;
+                    }
+                    var written = "", from = part.start;
+                    part.comments.sort(function(a, b){ return a[0] - b[0] || a[1] - b[1]; });
+                    tinymce.each(part.comments, function(comment){
+                        if(comment[1] <= from) return;
+                        var start = Math.max(comment[0], from), within = comment[2], text = within && markers.as_written(copy.slice(start, comment[1]), parts);
+                        written += outside(part_written(copy.slice(from, start)));
+                        written += within ? outside(match_written(text.slice(0, within[0]))) + encoded(match_written(text.slice(within[0], within[1]))) + outside(match_written(text.slice(within[1]))) : encoded(part_written(copy.slice(start, comment[1])));
+                        from = comment[1];
+                    });
+                    written += outside(part_written(copy.slice(from, part.end))) + encoded(part.rest);
+                    kept_parts.push("<!--mce:protected " + written + "-->");
+                    if(part.open){
+                        var open_text = as_written(copy.slice(part.start, part.end));
+                        if(open_texts.indexOf(open_text) === -1) open_texts.push(open_text);
+                        if(open_texts.length > 16) open_texts.shift();
+                    }
+                    content += copy.slice(at, part.start) + kept_parts[kept_parts.length - 1];
+                    at = part.end;
+                });
+                e.content = as_written(content + copy.slice(at));
+                return any_shown || any_given || comment_kept || literal.length > 0 || kept.some(function(part){ return part.element || part.tag_name || part.open || part.rest; });
+            };
+            // The editor repairs content that is not well formed, and a read writes each kept tag as it
+            // was written. The next write can then read other content: for example, the editor gives an
+            // end tag to an element that had none. For this reason, a read goes through the next write
+            // and the next read before it gives its result. It gives the first content that such a round
+            // gives back as it is, after at most three rounds. Without such content, it gives the
+            // content of the editor.
+            //
+            // Only content with markup that the editor and a browser read in different ways needs a round.
+            // A match holds the start of that markup or lies in it, or the content has a kept tag, a tag
+            // that tag_ends_given_back gave back, or a part that is open or that gets an end. kept_written
+            // says whether a write found such markup. A comment with a match needs no round.
+            //
+            // A round triggers the events of a write and of a read with the settle property. It reads
+            // the content into a document that is not the document of the editor, as the editor does
+            // at a write. The SettleSetContent event gives that document to the listeners that change the
+            // document after a write. unsettled says whether the last write needs a round. settled_from
+            // and settled_to give the last content of the editor and its result, so that a read with no
+            // change of the editor runs no round.
+            var unsettled = false, settling = false, settled_from = null, settled_to = null;
+            editor.on("BeforeSetContent", function(e){
+                var kept_some = kept_written(e) === true;
+                if(e.settle || e.format === "raw" || typeof e.content !== "string") return;
+                unsettled = e.selection ? unsettled || kept_some : kept_some;
+            });
+            var next_read = function(content){
+                var set = editor.fire("BeforeSetContent", {content: content, format: "html", set: true, settle: true});
+                if(typeof set.content !== "string") return content;
+                if(set.content.length === 0 || /^\s+$/.test(set.content)) return "";
+                var body = editor.getDoc().implementation.createHTMLDocument("").body;
+                var parsed = editor.parser.parse(set.content, {isRootContent: true, insert: true});
+                set.content = tinymce.trim(new tinymce.html.Serializer({validate: editor.validate}, editor.schema).serialize(parsed));
+                body.innerHTML = set.content;
+                editor.fire("SettleSetContent", {content: set.content, body: body});
+                var get = {format: "html", get: true, getInner: true, settle: true, settle_body: body};
+                // The editor gives no content for one empty block.
+                var block = editor.getParam("force_p_newlines", false) ? "p" : editor.getParam("forced_root_block", "p") || "";
+                var empty = new RegExp("^(<" + block + "[^>]*>(&nbsp;|&#160;|\\s|\xA0|<br \\/>|)<\\/" + block + ">[\r\n]*|<br \\/>[\r\n]*)$");
+                get.content = tinymce.trim(editor.serializer.serialize(body, get).replace(empty, ""));
+                return editor.fire("GetContent", get).content;
+            };
+            // The matches and the number of protect comments of a content. A round can lose a match, where
+            // the editor reads the content of the first read in another way. The read then gives the
+            // content of the editor, so that it loses no match that the editor still has.
+            var matches_in = function(content){
+                var comments = [], matches = [];
+                markers.marked(hidden.marked(content, [PROTECTED_COMMENT], comments), patterns, matches, [hidden], true);
+                return comments.length + " " + matches.sort().join(String.fromCharCode(1));
+            };
+            editor.on("init", function(){
+                editor.on("GetContent", function(e){
+                    if(settling || !unsettled || e.settle || e.selection || e.format !== "html" || typeof e.content !== "string" || editor.settings.encoding === "xml") return;
+                    if(e.content !== settled_from){
+                        var content = e.content, stable = false;
+                        settling = true;
+                        try {
+                            for(var round = 0; round < 3 && !stable; round++){
+                                var next = next_read(content);
+                                stable = next === content;
+                                content = next;
+                            }
+                        } finally {
+                            settling = false;
+                        }
+                        settled_from = e.content;
+                        settled_to = stable && typeof content === "string" && matches_in(content) === matches_in(e.content) ? content : e.content;
+                    }
+                    e.content = settled_to;
+                });
             });
         }
 
@@ -1700,14 +4388,14 @@ jQuery(function(){
                     if(spellings.length && typeof e.content === "string") e.content = as_written(e.content);
                 });
             });
-            editor.on("SetContent", function(){
+            var tokens_written = function(body){
                 if(!spellings.length) return;
-                var raw_text = editor.schema.getSpecialElements(), roots = [editor.getBody()], images = [], node, i;
+                var raw_text = editor.schema.getSpecialElements(), roots = [body], images = [], node, i;
                 // The content of a template element is not in the tree of the document. For this
                 // reason, the walk also goes through the content of each template that it finds.
                 for(var r = 0; r < roots.length; r++){
                     // elements, texts and comments
-                    var walker = editor.getDoc().createTreeWalker(roots[r], 1 | 4 | 128, null, false);
+                    var walker = roots[r].ownerDocument.createTreeWalker(roots[r], 1 | 4 | 128, null, false);
                     while((node = walker.nextNode())){
                         if(node.nodeType === 1){
                             if(node.nodeName === "TEMPLATE" && node.content) roots.push(node.content);
@@ -1750,7 +4438,10 @@ jQuery(function(){
                     }
                     if(!text.data) text.parentNode.removeChild(text);
                 }
-            });
+            };
+            // SettleSetContent gives the document of a round of protected_comments_kept.
+            editor.on("SetContent", function(){ tokens_written(editor.getBody()); });
+            editor.on("SettleSetContent", function(e){ tokens_written(e.body); });
         }
 
         // An undo level holds the markup of the editor's document, not a read of its content. When
@@ -1784,6 +4475,118 @@ jQuery(function(){
             });
         }
 
+        // A processing instruction at the root of the content gets two repairs, in each text editor.
+        //
+        // An undo level holds the markup of each node at the root of the document. The editor writes
+        // an element, a text and a comment there, and leaves out each other node. A browser can make
+        // a node of a processing instruction, and an undo then loses that node. For this reason, the
+        // level of a document with such a node also keeps the raw content of the editor, which holds
+        // each node. The editor writes a level back as a raw write of its content. The first
+        // listener of that write gives it the raw content of the level.
+        //
+        // The content of the level stays as the editor made it. The editor compares that content
+        // with a level that it makes from the document, for example at the first key. With the
+        // processing instruction in that content, a key that changes nothing counts as a change.
+        // The editor makes a level in fragments for a document with a frame, and writes it back
+        // node by node. Such a level becomes a level with content, which gets a raw write.
+        //
+        // Two levels can have the same content, and only one of them a processing instruction.
+        // Thus the listener does not search the levels for the content of a write. Each level tells
+        // the listener when the editor reads its content. The editor reads that content right
+        // before it writes the level back, and also when it compares two levels. Only the write
+        // follows its read in the same task, so the listener keeps the level only for that task.
+        //
+        // The editor writes a line break after each processing instruction. At the next read, its
+        // parser keeps that line break as a space when no block comes after it, for example before
+        // a comment. It puts the space in a paragraph of its own, and then removes the space. The
+        // save thus adds an empty paragraph that nobody wrote. The parser gives that text to the
+        // filter with no characters, and the filter removes its paragraph. A paragraph of the
+        // content has no such text, and stays.
+        //
+        // The editor adds a "br" to that empty paragraph, before or after the filter gets the text.
+        // It makes the same paragraph of white space and a "<br>" of the content, and that paragraph
+        // is content. The parser gives the filter each "br" of the content, but not the "br" that
+        // the editor adds. The filter gets the texts and those "br" elements in two calls, in an
+        // order that the content decides. Thus the filter puts a paragraph back when the "br" of
+        // that paragraph comes in the later call.
+        var root_instructions_kept = function(editor){
+            // The level whose content the editor read last.
+            var read = null;
+            editor.on("BeforeAddUndo", function(e){
+                if(e.isDefaultPrevented()) return;
+                var nodes = editor.getBody().childNodes, found = false, level = e.level, content;
+                for(var i = 0; i < nodes.length && !found; i++) found = nodes[i].nodeType === 7;
+                if(found && level.type === "fragmented") tinymce.util.Tools.extend(level, {type: "complete", fragments: null, content: level.fragments.join("")});
+                content = level.content;
+                Object.defineProperty(level, "content", {
+                    configurable: true,
+                    enumerable: true,
+                    get: function(){
+                        read = level;
+                        Promise.resolve().then(function(){ if(read === level) read = null; });
+                        return content;
+                    },
+                    set: function(value){ content = value; }
+                });
+                level.with_instructions = found ? editor.getContent({format: "raw", no_events: true}) : null;
+            });
+            editor.on("BeforeSetContent", function(e){
+                var level = read, written = level && level.with_instructions && e.format === "raw" && level.content === e.content;
+                read = null;
+                if(written) e.content = level.with_instructions;
+            }, true);
+            editor.on("PreInit", function(){
+                // args is the same object in each call of one read. content_breaks gives each "br" of
+                // the content, and removed gives each paragraph with a "br" that the filter removed.
+                editor.parser.addNodeFilter("#text,br", function(nodes, name, args){
+                    if(name === "br"){
+                        args.content_breaks = nodes;
+                        tinymce.each(args.removed, function(paragraph){
+                            if(nodes.indexOf(paragraph.br) !== -1) paragraph.after.parent.insert(paragraph.block, paragraph.after);
+                        });
+                        return;
+                    }
+                    for(var i = 0; i < nodes.length; i++){
+                        var text = nodes[i], block = text.parent, br = text.next;
+                        if(text.value !== "" || !block || !block.prev || block.prev.type !== 7) continue;
+                        if(block.firstChild !== text || (br && (br.name !== "br" || br.next))) continue;
+                        if(br && args.content_breaks && args.content_breaks.indexOf(br) !== -1) continue;
+                        if(br) (args.removed = args.removed || []).push({block: block, br: br, after: block.prev});
+                        block.remove();
+                    }
+                });
+            });
+        }
+
+        // TinyMCE writes the text of a processing instruction encoded, at each write and at each read.
+        // It does not decode that text. Thus "<?x a < b ?>" comes back as "<?x a &amp;lt; b ?>", and
+        // each save encodes it one more time. For this reason, before each read, a sentinel goes into
+        // the copy of each processing instruction whose text the editor would change. After the read,
+        // the text after a sentinel is decoded two times: for the write and for the read.
+        var instructions_as_written = function(editor){
+            var sentinel = "mceinstruction" + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "x";
+            var marked = new RegExp("(<\\?[^\\s\\/<>]+ )" + sentinel + "([\\w\\W]*?\\?>)", "g");
+            read_step(editor, function(root){
+                if(!root || !root.ownerDocument) return;
+                var roots = [root], node;
+                // The content of a template element is not in the tree of the document.
+                for(var r = 0; r < roots.length; r++){
+                    // elements and processing instructions
+                    var walker = roots[r].ownerDocument.createTreeWalker(roots[r], 1 | 64, null, false);
+                    while((node = walker.nextNode())){
+                        if(node.nodeType === 1){
+                            if(node.nodeName === "TEMPLATE" && node.content) roots.push(node.content);
+                        }
+                        else if(/[^\t\n\r\x20-\x7e]|&/.test(node.data)) node.data = sentinel + node.data;
+                    }
+                }
+            }, function(content){
+                if(content.indexOf(sentinel) === -1) return content;
+                var decode = tinymce.html.Entities.decode;
+                return content.replace(marked, function(found, start, text){ return start + decode(decode(text)); });
+            });
+        }
+
         // The field has a third writer. Before the page unloads, each text editor writes its raw
         // content into its field: the markup of the editor, with each script under the type that
         // the editor gives it. If the author cancels the unload at the unsaved-changes prompt, the
@@ -1813,7 +4616,7 @@ jQuery(function(){
             });
         }
 
-        // Each text editor of the page gets the ten hooks when TinyMCE adds it, before it reads its
+        // Each text editor of the page gets the fifteen hooks when TinyMCE adds it, before it reads its
         // settings. The hooks of core do not reach each editor. The settings hook runs when core
         // makes its settings, and the editor hooks run from the setup of those settings. A page can
         // add its own lists to the settings of core, pass its own setup, or set up an editor
@@ -1824,9 +4627,14 @@ jQuery(function(){
             script_takes_no_paragraph(added.editor);
             script_ends_as_in_a_browser(added.editor);
             script_text_alone(added.editor);
+            matches_protected_once(added.editor);
+            protected_comments_kept(added.editor);
             protected_parts_kept(added.editor);
             page_break_separators_kept(added.editor);
             undo_levels_without_marks(added.editor);
+            root_instructions_kept(added.editor);
+            instructions_as_written(added.editor);
+            steps_at_each_read(added.editor);
             content_at_unload(added.editor);
             grid_takes_text_editor(added.editor);
         });
