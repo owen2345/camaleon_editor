@@ -36,11 +36,15 @@ With the `protect` setting, a match in a tag outside a quoted attribute value no
 
 ### Fix: a match in an attribute value comes back as it was written
 
-With the `protect` setting, a match in a quoted attribute value no longer comes back encoded. Thus `href="<%= url %>"` stays code. Before, it came back as `href="&lt;%= url %&gt;"`, and a `>` in a match got one more `amp;` at each save. A read with `no_events` still gives the encoded match. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+With the `protect` setting, a match in a quoted attribute value no longer comes back encoded. Thus `href="<%= url %>"` stays code. Before, it came back as `href="&lt;%= url %&gt;"`, and a `>` in a match got one more `amp;` at each save. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
 
 ### Fix: a processing instruction keeps its text
 
 TinyMCE encoded the text of a processing instruction one more time at each save: `<?x a < b ?>` became `<?x a &amp;lt; b ?>`. Now that text comes back as it was written, in each text editor. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
+
+### Fix: a read with `no_events` gives the same content
+
+A read such as `getContent({no_events: true})` gave a match in an attribute value, the text of a processing instruction and a match in media content encoded. Now it gives the same content as each other read. [#32](https://github.com/owen2345/camaleon_editor/pull/32).
 
 ### Fix: a second save changes no content with a protected part
 

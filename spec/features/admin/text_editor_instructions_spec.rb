@@ -205,6 +205,20 @@ RSpec.describe 'a processing instruction at the root of a text editor', :js do
     end
   end
 
+  # A read with no_events has no PreProcess and no PostProcess event. The serializer of the editor
+  # runs the steps of the hooks there too.
+  it 'gives back the text of a processing instruction as it was written at a read with no_events' do
+    answer = page.evaluate_script(<<~JS)
+      (function(){
+        var editor = #{POST_TEXT_EDITOR};
+        editor.setContent('<p>a</p><?x b < c & d ?><p>e</p>');
+        return editor.getContent({no_events: true});
+      })()
+    JS
+
+    expect(answer[/<\?[\s\S]*?\?>/]).to eq('<?x b < c & d ?>')
+  end
+
   # TinyMCE writes a line break after a processing instruction. At the next read, it puts that line
   # break in a paragraph when no block comes after it.
   ['<p>a</p><?x d?><!-- n --><p>b</p>', '<p>a</p><?x d?><?x e?><p>b</p>'].each do |content|

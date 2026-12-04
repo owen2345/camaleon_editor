@@ -172,9 +172,9 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     expect(answer).to eq('<p style="<% css %>">a</p>')
   end
 
-  # A read with no_events gives no PreProcess and no PostProcess event. The serializer encodes the
-  # part there.
-  it 'gives back a part in an attribute value encoded at a read with no_events' do
+  # A read with no_events gives no PreProcess and no PostProcess event. The serializer of the
+  # editor runs the steps of the hooks there too.
+  it 'gives back a part in an attribute value as it was written at a read with no_events' do
     answer = page.evaluate_script(<<~JS)
       (function(){
         var editor = tinymce.get('protected');
@@ -183,7 +183,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       })()
     JS
 
-    expect(answer).to eq('<p data-x="&lt;% x %&gt;">a</p>')
+    expect(answer).to eq('<p data-x="<% x %>">a</p>')
   end
 
   # The search for the attribute names walks the body only after a write that holds a part.
@@ -276,8 +276,8 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       expect(answer).to eq(%(<p><video width="300" height="150"><% x = "<b onclick='y'>" %></video></p>))
     end
 
-    # A read with no_events gives no PostProcess event.
-    it 'gives back a part in the text of the content of a video encoded at a read with no_events' do
+    # A read with no_events gives no PostProcess event. The step of the hook runs there too.
+    it 'gives back a part in the text of the content of a video as it was written at a read with no_events' do
       answer = page.evaluate_script(<<~JS)
         (function(){
           var editor = tinymce.get('filtered');
@@ -286,7 +286,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         })()
       JS
 
-      expect(answer).to eq(%(<p><video width="300" height="150">&lt;% x = "&lt;b onclick='y'&gt;" %&gt;</video></p>))
+      expect(answer).to eq(%(<p><video width="300" height="150"><% x = "<b onclick='y'>" %></video></p>))
     end
 
     # The media plugin makes the content of a video raw text for the editor. A browser reads a
@@ -316,9 +316,9 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
 
     # The protected part of a comment that starts in a match starts with that match, not with "<!--".
-    # At a read with no_events, that match goes back encoded, as each match there, also a tag in it.
+    # At a read with no_events, that match goes back as it was written too, also a tag in it.
     # The comment stays a comment.
-    it 'gives back a comment that starts in a part in a video with the part encoded at a read with no_events' do
+    it 'gives back a comment that starts in a part in a video as it was written at a read with no_events' do
       markup = %(<p><video><source src="a.mp4"><% "<b onclick='y'>" <!-- z %> --></video></p>)
       answer = page.evaluate_script(<<~JS, markup)
         (function(markup){
@@ -329,7 +329,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       JS
 
       expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4" />' \
-                           "&lt;% \"&lt;b onclick='y'&gt;\" <!-- z %> --></video></p>")
+                           "<% \"<b onclick='y'>\" <!-- z %> --></video></p>")
     end
 
     # A match can hold the last characters of the end of a comment. The protected part is then that
@@ -356,8 +356,9 @@ RSpec.describe 'parts that the protect setting keeps', :js do
     end
 
     # The text of a protect comment in a match can end a comment whose "<!--" the content and that
-    # match share. The comment stays a comment, and the text of the match after it goes back encoded.
-    it 'gives back the text of a match after a protect comment text in a video encoded at a read with no_events' do
+    # match share. The comment stays a comment, and the text of the match after it goes back as it
+    # was written.
+    it 'gives back the text of a match after a protect comment text in a video at a read with no_events' do
       set_up_text_editors(%w[ends], <<~JS)
         cama_get_tinymce_settings({selector: selector, protect: [/--\\[\\w+\\][\\s\\S]*?@@/g], media_filter_html: true})
       JS
@@ -372,7 +373,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
       JS
 
       expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4" />' \
-                           "#{comment} &lt;b onclick=\"y\"&gt;t&lt;/b&gt; @@</video></p>")
+                           "#{comment} <b onclick=\"y\">t</b> @@</video></p>")
     end
   end
 
@@ -1780,7 +1781,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
 
       # The comment starts at "<!--!>". For a parser that starts a comment at the first "<!--", the
       # "--!>" there ends that comment, and the tag after it is a tag. At a read with no_events, the
-      # text before the comment goes back encoded, and the comment stays one comment.
+      # text before the comment goes back as it was written, and the comment stays one comment.
       it 'gives back a comment that starts at a "<!--!>" in a video as one comment at a read with no_events' do
         markup = %(<p><video><source src="a.mp4"><?php echo "<!-- a > b <!--!> <b onclick='y'>"; ?> e --></video></p>)
         answer = page.evaluate_script(<<~JS, markup)
@@ -1792,7 +1793,7 @@ RSpec.describe 'parts that the protect setting keeps', :js do
         JS
 
         expect(answer).to eq('<p><video width="300" height="150"><source src="a.mp4" />' \
-                             "&lt;?php echo \"&lt;!-- a &gt; b <!--!> <b onclick='y'>\"; ?> e --></video></p>")
+                             "<?php echo \"<!-- a > b <!--!> <b onclick='y'>\"; ?> e --></video></p>")
       end
     end
 

@@ -1392,6 +1392,47 @@ jQuery(function(){
             editor.on("PreInit", function(){ editor.schema.getSpecialElements().script = script_end; });
         }
 
+        // Some hooks change the copy of the document that the editor makes for a read, and the content
+        // that the read gives. PreProcess and PostProcess give them, but a read with no_events has no
+        // such event. For this reason, read_step keeps the two steps of a hook for its editor, and
+        // adds them to those events. steps_at_each_read makes the serializer of the editor run the
+        // steps at a read with no_events: it gives them a copy of the document, as the editor makes it
+        // for PreProcess, and then the content of the read.
+        // A read in the tree format gives nodes, and a read with plain_read is a read of a hook
+        // itself. Both get no step.
+        var read_steps = new WeakMap();
+        var read_step = function(editor, before, after){
+            var steps = read_steps.get(editor) || {before: [], after: []};
+            read_steps.set(editor, steps);
+            if(before){
+                steps.before.push(before);
+                editor.on("PreProcess", function(e){ before(e.node); });
+            }
+            if(after){
+                steps.after.push(after);
+                editor.on("PostProcess", function(e){ if(typeof e.content === "string") e.content = after(e.content); });
+            }
+        };
+        var steps_at_each_read = function(editor){
+            editor.on("PreInit", function(){
+                var serialize = editor.serializer.serialize;
+                editor.serializer.serialize = function(node, args){
+                    var steps = read_steps.get(editor);
+                    if(!steps || !args || !args.no_events || args.plain_read || args.format === "tree" || !node || !node.ownerDocument)
+                        return serialize.apply(this, arguments);
+                    var copy = node.ownerDocument.implementation.createHTMLDocument("").body, root = copy;
+                    if(node.nodeName === "BODY"){
+                        for(var child = node.firstChild; child; child = child.nextSibling) copy.appendChild(copy.ownerDocument.importNode(child, true));
+                    }
+                    else root = copy.appendChild(copy.ownerDocument.importNode(node, true));
+                    for(var b = 0; b < steps.before.length; b++) steps.before[b](root);
+                    var content = serialize.call(this, root, args);
+                    for(var a = 0; a < steps.after.length && typeof content === "string"; a++) content = steps.after[a](content);
+                    return content;
+                };
+            });
+        }
+
         // A plugin of the editor can mark text with its own elements (for example, a visible
         // no-break space). The editor removes them when its content is read, but in a script they
         // come back as part of the script text. For this reason, the elements in each script are
@@ -1400,9 +1441,9 @@ jQuery(function(){
         // select() of the editor walks each element of the copy at each read, which takes some
         // milliseconds for a long post.
         var script_text_alone = function(editor){
-            editor.on("PreProcess", function(e){
-                if(e.node.nodeType !== 1) return;
-                editor.dom.remove(e.node.querySelectorAll("script *"), true);
+            read_step(editor, function(node){
+                if(node.nodeType !== 1) return;
+                editor.dom.remove(node.querySelectorAll("script *"), true);
             });
         }
 
@@ -1412,10 +1453,7 @@ jQuery(function(){
         // parser of the editor finds a comment. In raw text and in an attribute value, the parser
         // finds no comment, and the match stays escaped. Raw text is the text of a script, a text
         // area or a similar element.
-        // For this reason, filters of the serializer put back each match there. In raw text, the
-        // match goes back as it was written. In an attribute value, the serializer encodes the match
-        // as it encodes all attribute values. Thus a quote or a "<" in the match cannot end the value
-        // or add markup.
+        // For this reason, filters of the serializer put back each match there, as it was written.
         var PROTECTED = /<!--mce:protected ([\w@*+\-.\/%]*)-->/g;
         // For each editor, the function that writes the tokens of protected_parts_kept in a text as
         // their matches.
@@ -1449,12 +1487,12 @@ jQuery(function(){
             // this reason, a read writes a token of letters in the place of each match in a value. After
             // the read, PostProcess writes each match as it was written in the place of its token. The
             // value gets the quotation mark that no match in it holds.
-            // A read with no_events or in the tree format gives no PostProcess. There the match goes
-            // back at once, and the serializer encodes it.
+            // A read in the tree format gives nodes, and a read with plain_read is a read of a hook
+            // itself. There the match goes back at once.
             var values = [], value_guard = "mcevalue" + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "v";
             var value_token = new RegExp(value_guard + "(\\d+)x", "g");
             var attributes_put_back = function(node, args){
-                var later = args && !args.no_events && args.format !== "tree";
+                var later = args && !args.plain_read && args.format !== "tree";
                 for(var i = 0; i < node.attributes.length; i++){
                     var attribute = node.attributes[i];
                     if(attribute.value.indexOf("<!--mce:protected ") === -1) continue;
@@ -1510,7 +1548,6 @@ jQuery(function(){
             // removes each guard.
             // In an svg element, a browser reads the comment in a style or a script as a comment
             // node, not as text. For this reason, the guards go into the markup of the element.
-            // Limit: a read with no_events gives no PreProcess, and thus gets no guards.
             var guard = "mceprotected" + Math.random().toString(36).slice(2) + "x";
             var guarded_start = /^(\s*)(?=(?:\/\/)?\s*<!--mce:protected )/;
             var guarded_end = /(<!--mce:protected [\w@*+\-.\/%]*-->)(\s*)$/;
@@ -1576,8 +1613,8 @@ jQuery(function(){
                 // and "&gt;". The match goes back encoded there, so that a quote cannot end the value.
                 // In text, the match stays a comment with the guard in its name.
                 //
-                // After the read, PostProcess puts back the match as it was written. A read with
-                // no_events or in the tree format gives no PostProcess. There the match goes back now,
+                // After the read, the step of this hook puts back the match as it was written. A read in
+                // the tree format or with plain_read gets no such step. There the match goes back now,
                 // encoded while media_filter_html is true, else as it was written.
                 //
                 // A comment that protected_comments_kept keeps goes back as it was written, and the
@@ -1599,7 +1636,7 @@ jQuery(function(){
                 // whole declaration then comes back as the escaped comment. A match in a color value
                 // comes back in lowercase.
                 editor.serializer.addAttributeFilter("data-mce-object", function(nodes, name, args){
-                    var later = !args.no_events && args.format !== "tree";
+                    var later = !args.plain_read && args.format !== "tree";
                     var filter_on = editor.getParam("media_filter_html", true);
                     var in_text = function(comment, part){
                         if(later) return "<!--" + guard + part + "-->";
@@ -1702,14 +1739,14 @@ jQuery(function(){
             };
             editor.on("SetContent", function(e){ filters_added(e, editor.getBody()); });
             editor.on("SettleSetContent", function(e){ filters_added(e, e.body); });
-            editor.on("PreProcess", function(e){ guards_added(e.node); });
             // The filter for data-mce-object leaves each match in the text of media content as a
             // comment with the guard in its name. Only that filter writes such a comment.
             var media_part = new RegExp("<!--" + guard + "([\\w@*+\\-.\\/%]*)-->", "g");
-            editor.on("PostProcess", function(e){
-                if(typeof e.content === "string" && e.content.indexOf(guard) !== -1) e.content = put_back(e.content, media_part);
-                if(typeof e.content === "string" && values.length) e.content = values_as_written(values_put_back(e.content));
+            read_step(editor, guards_added, function(content){
+                if(content.indexOf(guard) !== -1) content = put_back(content, media_part);
+                if(values.length) content = values_as_written(values_put_back(content));
                 values = [];
+                return content;
             });
         }
 
@@ -4162,7 +4199,7 @@ jQuery(function(){
                     var as_set = new DOMParser().parseFromString("<body>" + new tinymce.html.Serializer({}, editor.schema).serialize(parsed), "text/html");
                     tags_read = in_editor;
                     try {
-                        editor.serializer.serialize(as_set.body, {format: "html", getInner: true, no_events: true});
+                        editor.serializer.serialize(as_set.body, {format: "html", getInner: true, no_events: true, plain_read: true});
                     } finally {
                         tags_read = null;
                     }
@@ -4526,14 +4563,12 @@ jQuery(function(){
         // each save encodes it one more time. For this reason, before each read, a sentinel goes into
         // the copy of each processing instruction whose text the editor would change. After the read,
         // the text after a sentinel is decoded two times: for the write and for the read.
-        // Limit: a read with no_events gives no PreProcess and no PostProcess, and stays as TinyMCE
-        // makes it.
         var instructions_as_written = function(editor){
             var sentinel = "mceinstruction" + Math.random().toString(36).slice(2).replace(/[^a-z]/g, "") + "x";
             var marked = new RegExp("(<\\?[^\\s\\/<>]+ )" + sentinel + "([\\w\\W]*?\\?>)", "g");
-            editor.on("PreProcess", function(e){
-                if(!e.node || !e.node.ownerDocument) return;
-                var roots = [e.node], node;
+            read_step(editor, function(root){
+                if(!root || !root.ownerDocument) return;
+                var roots = [root], node;
                 // The content of a template element is not in the tree of the document.
                 for(var r = 0; r < roots.length; r++){
                     // elements and processing instructions
@@ -4545,11 +4580,10 @@ jQuery(function(){
                         else if(/[^\t\n\r\x20-\x7e]|&/.test(node.data)) node.data = sentinel + node.data;
                     }
                 }
-            });
-            editor.on("PostProcess", function(e){
-                if(typeof e.content !== "string" || e.content.indexOf(sentinel) === -1) return;
+            }, function(content){
+                if(content.indexOf(sentinel) === -1) return content;
                 var decode = tinymce.html.Entities.decode;
-                e.content = e.content.replace(marked, function(found, start, text){ return start + decode(decode(text)); });
+                return content.replace(marked, function(found, start, text){ return start + decode(decode(text)); });
             });
         }
 
@@ -4582,7 +4616,7 @@ jQuery(function(){
             });
         }
 
-        // Each text editor of the page gets the fourteen hooks when TinyMCE adds it, before it reads its
+        // Each text editor of the page gets the fifteen hooks when TinyMCE adds it, before it reads its
         // settings. The hooks of core do not reach each editor. The settings hook runs when core
         // makes its settings, and the editor hooks run from the setup of those settings. A page can
         // add its own lists to the settings of core, pass its own setup, or set up an editor
@@ -4600,6 +4634,7 @@ jQuery(function(){
             undo_levels_without_marks(added.editor);
             root_instructions_kept(added.editor);
             instructions_as_written(added.editor);
+            steps_at_each_read(added.editor);
             content_at_unload(added.editor);
             grid_takes_text_editor(added.editor);
         });

@@ -97,7 +97,7 @@ of its content. An example is `<?x d?>` between two paragraphs.
 - A second save adds no empty paragraph after it.
 - The text of each processing instruction comes back as it was written. Without the plugin,
   TinyMCE encodes that text one more time at each save: `<?x a < b ?>` becomes
-  `<?x a &amp;lt; b ?>`. A read with `no_events` still gives the encoded text.
+  `<?x a &amp;lt; b ?>`.
 
 ### Parts that the protect setting keeps
 
@@ -210,9 +210,9 @@ it was written. The next write can then read other content. For this reason, a r
 with such markup gives the content that the next write and read give back. Thus a second save
 changes nothing. The read gives the content of the editor when the other content loses a match.
 
-A match also comes back after an undo. With more than one pattern, a pattern does not match in a
-match of an earlier pattern. A match that holds a match of an earlier pattern comes back as it was
-written, with that match.
+A match also comes back after an undo, and at a read with `no_events`. With more than one pattern,
+a pattern does not match in a match of an earlier pattern. A match that holds a match of an earlier
+pattern comes back as it was written, with that match.
 
 A later pattern reads one character, U+FFFC, in the place of each match of an earlier pattern. Thus
 `[\s\S]*?` and `[^>]*` go through such a match, and `\w` does not. A lookahead or a lookbehind
@@ -255,18 +255,8 @@ Limits:
 - With `media_filter_html: true`, the media plugin writes each style attribute of media content
   again. A match that is a whole declaration then comes back as the escaped comment, and a match
   in a color value comes back in lowercase.
-- A read with `no_events` gives back a match in an attribute value with the encoding of an
-  attribute value, for example `&lt;% x %&gt;`. That read has no `PostProcess` event, and the
-  editor encodes each value.
-- With `media_filter_html: true`, a read with `no_events` gives back a match in the text of media
-  content encoded, for example `&lt;% x %&gt;`. That read has no `PostProcess` event, and the media
-  plugin encodes the text after the filters of the grid editor. A comment with text there stays a
-  comment.
-- With `media_filter_html: true`, a read with `no_events` can change an empty comment in media
-  content. The media plugin removes `<!---->`. It reads no empty comment in `<!-->` or `<!--->`,
-  and that text comes back encoded. When a comment follows in the media content, `<!--->` comes
-  back as it was written. There `<!-->` comes back as `<!-- >`, the start of a comment that ends
-  with that comment.
+- With `media_filter_html: true`, the media plugin removes the empty comment `<!---->` from media
+  content.
 
 ### Permissions for a save
 
