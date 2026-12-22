@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Tooling: the script specs pass with the `master` branch of Camaleon
+
+The `master` branch of Camaleon asks the author about a paste that holds code. Its text editor also keeps each attribute for an administrator. Four examples of the plugin failed with that branch, and now pass with it and with the released Camaleon. Development tooling only. [#33](https://github.com/owen2345/camaleon_editor/pull/33).
+
 ### Fix: a text editor gives back each part that the protect setting keeps
 
 A part in raw text or in an attribute value no longer comes back as an escaped `<!--mce:protected` comment. Raw text is the text of a script, a text area or a similar element. There the part comes back as it was written. An attribute value gets the part with the encoding of an attribute value. [#30](https://github.com/owen2345/camaleon_editor/pull/30).
