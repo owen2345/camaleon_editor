@@ -4,7 +4,7 @@
 
 ### Tooling: the script specs pass with the `master` branch of Camaleon
 
-Camaleon now asks the author about a paste that holds code, and its text editor keeps each attribute for an administrator. Four examples of the plugin now allow for these two changes. Development tooling only. [#33](https://github.com/owen2345/camaleon_editor/pull/33).
+The `master` branch of Camaleon asks the author about a paste that holds code. Its text editor also keeps each attribute for an administrator. Four examples of the plugin failed with that branch, and now pass with it and with the released Camaleon. Development tooling only. [#33](https://github.com/owen2345/camaleon_editor/pull/33).
 
 ### Fix: a text editor gives back each part that the protect setting keeps
 
