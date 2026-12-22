@@ -49,7 +49,7 @@ RSpec.describe 'scripts in the text editor', :js do
   # The content that a text editor returns after a paste of the markup. The default editor is the
   # text editor of the post.
   def pasted_into_the_text_editor(markup, editor: POST_TEXT_EDITOR)
-    page.evaluate_script(<<~JS, markup)
+    page.execute_script(<<~JS, markup)
       (function(markup){
         var editor = #{editor};
         editor.setContent('<p>written in the text editor</p>');
@@ -57,9 +57,29 @@ RSpec.describe 'scripts in the text editor', :js do
         var clipboard = new DataTransfer();
         clipboard.setData('text/html', markup);
         editor.getBody().dispatchEvent(new ClipboardEvent('paste', {clipboardData: clipboard, bubbles: true, cancelable: true}));
-        return editor.getContent();
       })(arguments[0])
     JS
+    choose_the_default_paste
+    page.evaluate_script("#{editor}.getContent()")
+  end
+
+  # Camaleon can show a dialog box for a paste that holds code. Its default button pastes the markup
+  # without that code, and the plugin then reads that markup. The editor inserts the paste in a timer
+  # after the dialog box closes, so the helper waits for a later timer. A paste with no dialog box
+  # is in the content already.
+  def choose_the_default_paste
+    button = '.mce-window .mce-cama-paste-remove button'
+    return unless page.evaluate_script('!!document.querySelector(arguments[0])', button)
+
+    page.execute_script(<<~JS, button)
+      window.__cama_paste_chosen = false;
+      document.querySelector(arguments[0]).click();
+      (function inserted(){
+        if(document.querySelector('.mce-window')) return setTimeout(inserted, 10);
+        setTimeout(function(){ window.__cama_paste_chosen = true; }, 20);
+      })();
+    JS
+    wait_until { page.evaluate_script('window.__cama_paste_chosen') }
   end
 
   # The content that a text editor returns after it gets the markup and its caret moves outside all
@@ -535,6 +555,13 @@ RSpec.describe 'scripts in the text editor', :js do
       page.evaluate_script("tinymce.get('#{id}').settings.extended_valid_elements")
     end
 
+    # An author who can use the grid editor and edit the post, and has no other permission.
+    def author_with_no_trust
+      post_type = [@post.post_type.id.to_s]
+      user_with_manager_grants({ Plugins::CamaleonEditor::MainHelper::PERMISSION_USE => 1 }, 'grid-author',
+                               post_type_meta: { edit: post_type, edit_other: post_type, edit_publish: post_type })
+    end
+
     # The plugin does not change the settings object of a page, for any number of editors that the
     # page sets up with it. It also does not change the defaults of core.
     it "adds the script to a page's own list for each editor, and to the default one otherwise" do
@@ -574,7 +601,10 @@ RSpec.describe 'scripts in the text editor', :js do
     # rule after it, and a script comes back with the attributes that the page permits. A rule for
     # all elements ("*[...]") is not a script rule: the plugin still adds the script element after
     # it.
+    # The text editor that Camaleon gives an administrator can keep each attribute. The author of
+    # this example is thus no administrator.
     it "leaves a rule that a page's own lists hold for the script as the page wrote it" do
+      open_post_in_editor(@post, as: author_with_no_trust)
       set_up_text_editors(%w[own_rule], <<~JS)
         cama_get_tinymce_settings({selector: selector, extended_valid_elements: 'video[*],script[src|type]'})
       JS
